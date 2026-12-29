@@ -49,9 +49,11 @@ jobs:
           $out = 'build/windows/x64/runner/Release/cores'
           New-Item -ItemType Directory -Force $out | Out-Null
           Copy-Item (Get-ChildItem cores-dl/xray -Recurse -Filter xray.exe).FullName $out
-          # Xray geo 规则依赖同目录 geosite.dat/geoip.dat，缺失绕过大陆配置直接启动失败（本机实测）
-          Copy-Item (Get-ChildItem cores-dl/xray -Recurse -Filter geosite.dat).FullName $out
-          Copy-Item (Get-ChildItem cores-dl/xray -Recurse -Filter geoip.dat).FullName $out
+          # Xray geo 用 Loyalsoldier dat（Lucika 口径，六集类目与
+          # sing-box srs 同名；2026-12-29 实查下载地址 200）。
+          # 缺失绕过大陆配置直接启动失败（本机实测），必须同目录。
+          Invoke-WebRequest "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat" -OutFile "$out/geosite.dat"
+          Invoke-WebRequest "https://github.com/Loyalsoldier/geoip/releases/latest/download/geoip.dat" -OutFile "$out/geoip.dat"
           Copy-Item (Get-ChildItem cores-dl/sing-box -Recurse -Filter sing-box.exe).FullName $out
       - uses: actions/upload-artifact@v4
         with:

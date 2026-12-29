@@ -114,6 +114,7 @@ Map<String, Object?> generateXrayConfig({
   required List<NodeProfile> members,
   required RouteMode mode,
   bool antiLeak = true,
+  bool tun = false,
 }) {
   if (members.isEmpty) {
     throw ConfigException('主出站为空，无法生成配置');
@@ -163,6 +164,31 @@ Map<String, Object?> generateXrayConfig({
       'system': {'statsOutboundUplink': true, 'statsOutboundDownlink': true},
     },
     'inbounds': [
+      // TUN 数据面（第十二步）：Xray tun 入站，Windows Wintun。
+      // autoSystemRoutingTable 全量入 TUN、autoOutboundsInterface
+      // 防回环、WFP dns+misconfigtun 防 DNS/无路由版本泄露；
+      // dns 指向网关内地址，路由规则转 dns-out（见 _xrayRules）。
+      // 语法已用官方 Xray v26.12.22 二进制 run -test 实测；
+      // Windows 真机行为【未真机验证】，须管理员权限、无常驻服务。
+      if (tun)
+        {
+          'tag': 'tun-in',
+          'protocol': 'tun',
+          'settings': {
+            'name': 'HopStar',
+            'desc': 'Wintun',
+            'mtu': 1500,
+            'gateway': ['172.19.0.1/30', 'fc00::1/126'],
+            'dns': ['172.19.0.2'],
+            'autoSystemRoutingTable': ['0.0.0.0/0', '::/0'],
+            'autoOutboundsInterface': 'auto',
+            'autoSystemWfpBlockLeak': ['dns', 'misconfigtun'],
+          },
+          'sniffing': {
+            'enabled': true,
+            'destOverride': ['http', 'tls', 'quic'],
+          },
+        },
       {
         'tag': 'api-in',
         'port': LocalPorts.statsApi,
@@ -211,6 +237,7 @@ Map<String, Object?> generateXrayConfig({
         mode,
         mainTag: 'proxy-${members.length - 1}',
         antiLeak: antiLeak,
+        tun: tun,
       ),
     },
   };
@@ -296,6 +323,7 @@ List<Map<String, Object?>> _xrayRules(
   RouteMode mode, {
   required String mainTag,
   bool antiLeak = true,
+  bool tun = false,
 }) {
   // 防泄露：STUN/QUIC/私有 IPv6 拦截（漏即阻断，默认开）。
   // 用户在设置关闭防泄露时只撤 STUN/QUIC 拦截，本地 DNS 入站
@@ -312,6 +340,15 @@ List<Map<String, Object?>> _xrayRules(
       'inboundTag': ['dns-in'],
       'outboundTag': 'dns-out',
     },
+    // TUN 内 DNS 查询（网关 172.19.0.2:53）进 DNS 模块，
+    // 不直连系统解析器，防真实 DNS 泄露。
+    if (tun)
+      {
+        'type': 'field',
+        'inboundTag': ['tun-in'],
+        'port': '53',
+        'outboundTag': 'dns-out',
+      },
     if (antiLeak) ...[
       {
         'type': 'field',
@@ -347,6 +384,18 @@ List<Map<String, Object?>> _xrayRules(
         'domain': ['geosite:category-ads-all'],
         'outboundTag': 'block',
       },
+      // 六集代理落点：AI/流媒体/社交 + 国外代理兜底（Lucika 口径，
+      // 类目与 sing-box srs 同名，dat 为 Loyalsoldier）。
+      {
+        'type': 'field',
+        'domain': [
+          'geosite:category-ai-!cn',
+          'geosite:category-entertainment',
+          'geosite:category-social-media-!cn',
+          'geosite:geolocation-!cn',
+        ],
+        'outboundTag': mainTag,
+      },
       {
         'type': 'field',
         'domain': ['geosite:cn'],
@@ -367,6 +416,7 @@ Map<String, Object?> generateSingBoxConfig({
   required List<NodeProfile> members,
   required RouteMode mode,
   bool antiLeak = true,
+  bool tun = false,
   RuleSetSourceConfig ruleSets = const RuleSetSourceConfig(),
 }) {
   if (members.isEmpty) {
@@ -421,6 +471,21 @@ Map<String, Object?> generateSingBoxConfig({
       'strategy': 'ipv4_only',
     },
     'inbounds': [
+      // TUN 数据面（第十二步）：sing-box tun 入站，Windows Wintun。
+      // auto_route 全量入 TUN、strict_route 防绕行泄露；
+      // 语法已用官方 sing-box v1.14.10 二进制 check 实测；
+      // Windows 真机行为【未真机验证】，须管理员权限、无常驻服务。
+      if (tun)
+        {
+          'type': 'tun',
+          'tag': 'tun-in',
+          'interface_name': 'HopStar',
+          'address': ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'],
+          'mtu': 1500,
+          'auto_route': true,
+          'strict_route': true,
+          'stack': 'mixed',
+        },
       {
         'type': 'mixed',
         'tag': 'mixed-in',
@@ -443,7 +508,10 @@ Map<String, Object?> generateSingBoxConfig({
       // 缺失由连接层连接前明确报错，不静默降级。
       'rule_set': buildRuleSetDefinitions(
         ruleSets,
-        downloadDetour: 'proxy-${members.length - 1}',
+        // 直连模式规则集下载也直连，不偷偷经代理。
+        downloadDetour: mode == RouteMode.direct
+            ? 'direct'
+            : 'proxy-${members.length - 1}',
       ),
       'rules': [
         {'inbound': 'dns-in', 'action': 'hijack-dns'},
@@ -455,9 +523,14 @@ Map<String, Object?> generateSingBoxConfig({
         ],
         {'ip_is_private': true, 'outbound': 'direct'},
         if (mode == RouteMode.bypass) ...[
-          {'rule_set': 'geosite-category-ads-all', 'action': 'reject'},
+          {'rule_set': ruleSetAdsTag, 'action': 'reject'},
+          // 六集代理落点：AI/流媒体/社交 + 国外代理兜底。
           {
-            'rule_set': ['geosite-cn', 'geoip-cn'],
+            'rule_set': proxyRuleSetTags,
+            'outbound': 'proxy-${members.length - 1}',
+          },
+          {
+            'rule_set': [ruleSetCnTag, ruleSetGeoipCnTag],
             'outbound': 'direct',
           },
         ],

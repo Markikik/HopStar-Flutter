@@ -108,6 +108,7 @@ void main() {
     bool withBinary = true,
     bool portReady = true,
     List<int> portConflicts = const [],
+    bool elevated = false,
   }) {
     final coresDir = Directory('${tempDir.path}/cores')
       ..createSync(recursive: true);
@@ -124,6 +125,8 @@ void main() {
       proxyGuard: SystemProxyGuard(backend: backend, store: store),
       portProbe: (_) async => portReady,
       portConflictProbe: (_) async => portConflicts,
+      elevationProbe: () async => elevated,
+      isWindowsOverride: true,
     );
   }
 
@@ -392,5 +395,91 @@ HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settin
     expect(installedCoreNames(dir.path), ['xray.exe']);
     expect(verifySha256(zipBytes, goodHash), isTrue);
     expect(pinnedCores.map((c) => c.version), ['v26.12.22', '1.14.10']);
+  });
+
+  test('TUN 未提权：明确报错不启核心不写系统代理', () async {
+    final starter = FakeStarter();
+    final backend = FakeProxyBackend(
+      const SystemProxySettings(enabled: false, server: '', bypassList: ''),
+    );
+    final controller = buildController(
+      starter: starter,
+      backend: backend,
+      store: MemoryStore(),
+      elevated: false,
+    );
+    controller.setProxyMode(ProxyMode.tun);
+    await controller.connect([demoMember]);
+    expect(controller.state, HopConnectionState.broken);
+    expect(controller.error, contains('管理员权限'));
+    expect(starter.last, isNull);
+    expect(backend.current.enabled, isFalse);
+  });
+
+  test('TUN 已提权：启核心不写系统代理，崩溃写失效代理防泄露', () async {
+    final starter = FakeStarter();
+    final backend = FakeProxyBackend(
+      const SystemProxySettings(
+        enabled: true,
+        server: '10.0.0.1:8080',
+        bypassList: '',
+      ),
+    );
+    final controller = buildController(
+      starter: starter,
+      backend: backend,
+      store: MemoryStore(),
+      elevated: true,
+    );
+    controller.setProxyMode(ProxyMode.tun);
+    await controller.connect([demoMember]);
+    expect(controller.state, HopConnectionState.connected);
+    expect(controller.plan!.proxyMode, ProxyMode.tun);
+    // TUN 模式不写系统代理，原值不动。
+    expect(backend.current.server, '10.0.0.1:8080');
+
+    starter.last!.crash(1);
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.state, HopConnectionState.broken);
+    expect(controller.error, contains('TUN 已断'));
+    // 部分 kill-switch：系统代理指向失效端口。
+    expect(backend.current.server, LocalPorts.systemProxyServer);
+
+    await controller.disconnect();
+    expect(backend.current.server, '10.0.0.1:8080');
+  });
+
+  test('WinINet 刷新：注册表写入后触发刷新，失败记结果不抛', () async {
+    var refreshes = 0;
+    SystemProxySettings? written;
+    final backend = WindowsRegistryProxyBackend(
+      refresher: () async {
+        refreshes++;
+        return true;
+      },
+      registryWriter: (settings) => written = settings,
+    );
+    backend.write(
+      const SystemProxySettings(
+        enabled: true,
+        server: 'socks=127.0.0.1:10808',
+        bypassList: '',
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(written?.server, 'socks=127.0.0.1:10808');
+    expect(refreshes, 1);
+    expect(backend.lastRefreshOk, isTrue);
+
+    final failing = WindowsRegistryProxyBackend(
+      refresher: () async => throw StateError('channel missing'),
+      registryWriter: (_) {},
+    );
+    failing.write(
+      const SystemProxySettings(enabled: false, server: '', bypassList: ''),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(failing.lastRefreshOk, isFalse);
+    expect(failing.lastRefreshError, isNotNull);
   });
 }

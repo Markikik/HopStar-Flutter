@@ -202,22 +202,100 @@ void main() {
     expect(restored.rawFields['unknownField'], 'keep-me');
   });
 
-  test('sing-box 规则集定义补齐：默认本地文件三集', () {
+  test('sing-box 六集定义补齐：默认实查远程来源七文件', () {
     final config = generateSingBoxConfig(
       members: [node('a', NodeType.anytls, tls: 'tls')],
       mode: RouteMode.bypass,
     );
     final route = config['route']! as Map<String, Object?>;
     final defs = route['rule_set']! as List;
-    expect(defs.length, 3);
+    expect(defs.length, 7);
     final tags = [for (final d in defs) (d as Map)['tag']];
     expect(tags, containsAll(requiredRuleSetTags));
     for (final d in defs) {
       final m = d as Map;
-      expect(m['type'], 'local');
+      expect(m['type'], 'remote');
       expect(m['format'], 'binary');
-      expect(m['path'], 'rulesets/${m['tag']}.srs');
+      expect(m['url'], verifiedRuleSetRemoteUrls[m['tag']]);
+      expect(m['download_detour'], 'proxy-0');
     }
+    // 六集路由落点：ads 拦截、四集代理、cn 直连。
+    final rules = (route['rules']! as List).cast<Map>();
+    expect(
+      rules.any(
+        (r) => r['rule_set'] == ruleSetAdsTag && r['action'] == 'reject',
+      ),
+      isTrue,
+    );
+    final proxyRule = rules.firstWhere((r) => r['outbound'] == 'proxy-0');
+    expect(proxyRule['rule_set'], proxyRuleSetTags);
+    expect(
+      rules.any(
+        (r) =>
+            r['outbound'] == 'direct' &&
+            (r['rule_set'] as List?)?.contains(ruleSetCnTag) == true,
+      ),
+      isTrue,
+    );
+  });
+
+  test('规则集本地注入：localOnly 走本地文件', () {
+    final defs = buildRuleSetDefinitions(
+      const RuleSetSourceConfig(localOnlyTags: {ruleSetCnTag}),
+      downloadDetour: 'proxy-0',
+    );
+    final cn = defs.firstWhere((d) => d['tag'] == ruleSetCnTag);
+    expect(cn['type'], 'local');
+    expect(cn['path'], 'rulesets/$ruleSetCnTag.srs');
+  });
+
+  test('Xray 六集路由与 TUN 入站生成', () {
+    final config = generateXrayConfig(
+      members: [node('a', NodeType.vless, tls: 'tls')],
+      mode: RouteMode.bypass,
+      tun: true,
+    );
+    final inbounds = (config['inbounds']! as List).cast<Map>();
+    final tun = inbounds.firstWhere((i) => i['tag'] == 'tun-in');
+    expect(tun['protocol'], 'tun');
+    final settings = tun['settings'] as Map;
+    expect(settings['autoSystemRoutingTable'], ['0.0.0.0/0', '::/0']);
+    expect(settings['autoSystemWfpBlockLeak'], ['dns', 'misconfigtun']);
+    final rules = ((config['routing']! as Map)['rules'] as List).cast<Map>();
+    expect(
+      rules.any(
+        (r) =>
+            (r['inboundTag'] as List?)?.contains('tun-in') == true &&
+            r['outboundTag'] == 'dns-out',
+      ),
+      isTrue,
+    );
+    final proxyRule = rules.firstWhere(
+      (r) =>
+          r['outboundTag'] == 'proxy-0' &&
+          (r['domain'] as List?)?.contains('geosite:geolocation-!cn') == true,
+    );
+    expect(
+      proxyRule['domain'],
+      containsAll([
+        'geosite:category-ai-!cn',
+        'geosite:category-entertainment',
+        'geosite:category-social-media-!cn',
+      ]),
+    );
+  });
+
+  test('sing-box TUN 入站生成：auto_route 与 strict_route', () {
+    final config = generateSingBoxConfig(
+      members: [node('a', NodeType.anytls, tls: 'tls')],
+      mode: RouteMode.bypass,
+      tun: true,
+    );
+    final inbounds = (config['inbounds']! as List).cast<Map>();
+    final tun = inbounds.firstWhere((i) => i['tag'] == 'tun-in');
+    expect(tun['type'], 'tun');
+    expect(tun['auto_route'], isTrue);
+    expect(tun['strict_route'], isTrue);
   });
 
   test('规则集远程注入：https 定义与非 https 报错', () {
@@ -246,7 +324,7 @@ void main() {
 
   test('规则集缺失清单：只报本地缺失，远程不查', () {
     const source = RuleSetSourceConfig(
-      remoteUrls: {'geoip-cn': 'https://example.com/geoip-cn.srs'},
+      localOnlyTags: {ruleSetAdsTag, ruleSetCnTag},
     );
     final missing = missingLocalRuleSetFiles(
       source,
@@ -254,5 +332,11 @@ void main() {
     );
     expect(missing, ['rulesets/geosite-category-ads-all.srs']);
     expect(missingRuleSetMessage(missing), contains('不静默降级'));
+    // 关默认远程且未注入：全部走本地，缺失全报。
+    const localAll = RuleSetSourceConfig(useVerifiedRemoteDefaults: false);
+    expect(
+      missingLocalRuleSetFiles(localAll, exists: (_) => false).length,
+      requiredRuleSetTags.length,
+    );
   });
 }

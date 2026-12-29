@@ -2,6 +2,8 @@
 
 #include <optional>
 
+#include <wininet.h>
+
 #include "flutter/generated_plugin_registrant.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
@@ -25,6 +27,29 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+
+  // WinINet 刷新通道：系统代理注册表写入后 Dart 侧调用，
+  // InternetSetOption 通知 SETTINGS_CHANGED + REFRESH，
+  // 浏览器等 WinINet 应用即时感知新代理【未真机验证】。
+  wininet_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "hopstar/wininet",
+          &flutter::StandardMethodCodec::GetInstance());
+  wininet_channel_->SetMethodCallHandler(
+      [](const flutter::MethodCall<flutter::EncodableValue>& call,
+         std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+             result) {
+        if (call.method_name() == "refresh") {
+          BOOL changed = ::InternetSetOptionW(
+              nullptr, INTERNET_OPTION_SETTINGS_CHANGED, nullptr, 0);
+          BOOL refreshed = ::InternetSetOptionW(
+              nullptr, INTERNET_OPTION_REFRESH, nullptr, 0);
+          result->Success(flutter::EncodableValue(
+              changed != FALSE && refreshed != FALSE));
+        } else {
+          result->NotImplemented();
+        }
+      });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {

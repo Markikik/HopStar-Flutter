@@ -1,35 +1,70 @@
 import 'dart:io';
 
-/// sing-box 规则集定义（第十一步：修规则集未定义阻断）。
+/// sing-box 规则集定义（第十一步补三集，第十二步补齐六集）。
 ///
-/// 资料包第 3 节口径：6 内置集（广告 / CN 直连 / 境外代理 /
-/// 流媒体 / AI / 社交）加自定义规则与 geo 更新。当前路由实际
-/// 引用的三集先补齐定义：广告 geosite-category-ads-all、
-/// CN 直连 geosite-cn + geoip-cn。其余三集（境外代理 / 流媒体 /
-/// AI / 社交）的 tag 与路由落点资料包未给【待 Lucika 补】，
-/// 不编造 tag，补齐后往 [requiredRuleSetTags] 注入即可。
+/// Lucika 2026-12-29 口径：6 内置集（广告 / CN 直连 / 境外代理 /
+/// 流媒体 / AI / 社交），AI、流媒体、社交三集类目与 Xray 六类
+/// 一一对应、路由落点都是代理出站；ads 拦截、cn/geoip-cn 直连、
+/// 国外代理 geolocation-!cn 兜底不漏。类目名已实查 Loyalsoldier
+/// geosite.dat（2026-12-29 本机下载 strings 核对含
+/// CATEGORY-AI-!CN / CATEGORY-ENTERTAINMENT /
+/// CATEGORY-SOCIAL-MEDIA-!CN / GEOLOCATION-!CN）。
 ///
-/// 规则集文件来源资料包未定【待定】：不编造下载地址。来源做成
-/// 可注入配置 [RuleSetSourceConfig]，三种形态：
-/// - 本地文件（默认）：数据目录 rulesets/ 下的 .srs 文件，
-///   随包分发时把文件放进安装目录 rulesets/ 并注入该目录；
-/// - 远程下载：注入 https 地址后生成 type=remote 定义，
-///   经主出站下载、按间隔更新；
-/// - 缺失：连接前检查本地文件，缺哪几个明确报错指明，
-///   不静默降级为全代理或全直连（降级等于规则失效还不自知）。
+/// 来源（2026-12-29 实查 HTTP 200 后写入，不凭印象）：
+/// - Xray dat：Loyalsoldier geosite.dat / geoip.dat
+///   （CI 下载入 cores，见 .github/workflows/build-windows.yml）；
+/// - sing-box srs：SagerNet sing-geosite / sing-geoip 的
+///   rule-set 分支同名 .srs，默认远程定义经主出站下载、
+///   24h 更新；来源可注入覆盖，[RuleSetSourceConfig.localOnlyTags]
+///   指定走本地文件的集，本地缺失连接前指明缺哪几个，
+///   不静默降级为全代理或全直连。
 
-/// 当前路由引用的规则集 tag（DNS 规则 + 绕过大陆路由规则）。
+/// 六集 tag（CN 直连含 geosite + geoip 两文件，共 7 个文件）。
+const ruleSetAdsTag = 'geosite-category-ads-all';
+const ruleSetCnTag = 'geosite-cn';
+const ruleSetGeoipCnTag = 'geoip-cn';
+const ruleSetOverseasTag = 'geosite-geolocation-!cn';
+const ruleSetAiTag = 'geosite-category-ai-!cn';
+const ruleSetStreamingTag = 'geosite-category-entertainment';
+const ruleSetSocialTag = 'geosite-category-social-media-!cn';
+
 const requiredRuleSetTags = <String>[
-  'geosite-category-ads-all',
-  'geosite-cn',
-  'geoip-cn',
+  ruleSetAdsTag,
+  ruleSetCnTag,
+  ruleSetGeoipCnTag,
+  ruleSetOverseasTag,
+  ruleSetAiTag,
+  ruleSetStreamingTag,
+  ruleSetSocialTag,
 ];
+
+/// 路由落点为代理出站的四集（境外兜底 + AI/流媒体/社交）。
+const proxyRuleSetTags = <String>[
+  ruleSetAiTag,
+  ruleSetStreamingTag,
+  ruleSetSocialTag,
+  ruleSetOverseasTag,
+];
+
+/// 默认远程来源（2026-12-29 实查 200，SagerNet 官方仓库
+/// rule-set 分支）。可注入覆盖，不写死为唯一来源。
+const verifiedRuleSetRemoteUrls = <String, String>{
+  ruleSetAdsTag: 'https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs',
+  ruleSetCnTag: 'https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs',
+  ruleSetGeoipCnTag: 'https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs',
+  ruleSetOverseasTag: 'https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-geolocation-!cn.srs',
+  ruleSetAiTag: 'https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ai-!cn.srs',
+  ruleSetStreamingTag: 'https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-entertainment.srs',
+  ruleSetSocialTag: 'https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-social-media-!cn.srs',
+};
 
 /// 规则集来源配置（可注入；默认本地文件）。
 class RuleSetSourceConfig {
   const RuleSetSourceConfig({
     this.localDirectory = 'rulesets',
     this.remoteUrls = const {},
+    this.localOnlyTags = const {},
+    this.useVerifiedRemoteDefaults = true,
     this.updateInterval = '24h',
   });
 
@@ -37,15 +72,29 @@ class RuleSetSourceConfig {
   /// 随包分发注入安装目录下 rulesets 的绝对路径）。
   final String localDirectory;
 
-  /// tag → https 下载地址。给了地址的集走远程定义，
-  /// 没给的走本地文件。地址来源待定，不内置任何下载地址。
+  /// tag → https 下载地址注入覆盖。没注入且
+  /// [useVerifiedRemoteDefaults] 开时用实查的 SagerNet 默认地址。
   final Map<String, String> remoteUrls;
+
+  /// 强制走本地文件的集（随包分发/离线场景注入）。
+  final Set<String> localOnlyTags;
+
+  /// 是否用实查默认远程地址。关掉则未注入地址的集走本地文件，
+  /// 缺失连接前明确报错。
+  final bool useVerifiedRemoteDefaults;
 
   /// 远程规则集更新间隔（sing-box duration 格式）。
   final String updateInterval;
 
   String localPathFor(String tag) => '$localDirectory/$tag.srs';
-  bool isRemote(String tag) => remoteUrls.containsKey(tag);
+
+  String? remoteUrlFor(String tag) {
+    if (localOnlyTags.contains(tag)) return null;
+    return remoteUrls[tag] ??
+        (useVerifiedRemoteDefaults ? verifiedRuleSetRemoteUrls[tag] : null);
+  }
+
+  bool isRemote(String tag) => remoteUrlFor(tag) != null;
 }
 
 /// 生成 sing-box route.rule_set 定义段。
@@ -75,7 +124,7 @@ Map<String, Object?> _remoteDefinition(
   RuleSetSourceConfig source,
   String downloadDetour,
 ) {
-  final url = source.remoteUrls[tag]!;
+  final url = source.remoteUrlFor(tag)!;
   final uri = Uri.tryParse(url);
   if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
     throw FormatException('规则集「$tag」远程地址须为 https：$url');

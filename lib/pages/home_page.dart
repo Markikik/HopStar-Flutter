@@ -352,7 +352,7 @@ class _HomePageState extends State<HomePage> {
           if (_controller.proxyMode == ProxyMode.tun) ...[
             const SizedBox(height: 8),
             Text(
-              'TUN 数据面尚未接入，连接时会明确提示；系统代理模式可完整使用。',
+              'TUN 数据面已接入（须管理员权限、无常驻服务），Windows 真机未验证；不提权时系统代理模式可完整使用。',
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],

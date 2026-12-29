@@ -47,12 +47,16 @@ class CorePlan {
     required this.config,
     required this.members,
     required this.routeMode,
+    this.proxyMode = ProxyMode.systemProxy,
   });
 
   final CoreKind kind;
   final Map<String, Object?> config;
   final List<NodeProfile> members;
   final RouteMode routeMode;
+
+  /// 系统代理 / TUN。TUN 时配置含 tun 入站，不写系统代理。
+  final ProxyMode proxyMode;
 
   String get displayName => members.map((m) => m.name).join(' → ');
 
@@ -68,6 +72,7 @@ CorePlan buildCorePlan({
   required RouteMode routeMode,
   required CoreTopology topology,
   bool antiLeak = true,
+  ProxyMode proxyMode = ProxyMode.systemProxy,
   RuleSetSourceConfig ruleSets = const RuleSetSourceConfig(),
 }) {
   if (members.isEmpty) {
@@ -82,10 +87,12 @@ CorePlan buildCorePlan({
         members: members,
         mode: routeMode,
         antiLeak: antiLeak,
+        tun: proxyMode == ProxyMode.tun,
         ruleSets: ruleSets,
       ),
       members: members,
       routeMode: routeMode,
+      proxyMode: proxyMode,
     );
   }
   return CorePlan(
@@ -94,9 +101,11 @@ CorePlan buildCorePlan({
       members: members,
       mode: routeMode,
       antiLeak: antiLeak,
+      tun: proxyMode == ProxyMode.tun,
     ),
     members: members,
     routeMode: routeMode,
+    proxyMode: proxyMode,
   );
 }
 

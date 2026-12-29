@@ -10,6 +10,7 @@ import 'core_process.dart';
 import 'core_stats.dart';
 import 'core_types.dart';
 import 'system_proxy.dart';
+import 'tun_elevation.dart';
 
 /// 连接编排：核心启停 + 系统代理 + 状态上报的最小闭环。
 ///
@@ -30,6 +31,8 @@ class ConnectionController extends ChangeNotifier {
     this.topology = CoreTopology.dualCore,
     this.ruleSets = const RuleSetSourceConfig(),
     this.ruleSetFileExists,
+    this.elevationProbe,
+    this.isWindowsOverride,
   }) {
     coreManager.onCrash = _handleCrash;
   }
@@ -58,6 +61,14 @@ class ConnectionController extends ChangeNotifier {
 
   /// 规则集文件存在检查注入（测试用）；默认查真实文件系统。
   final bool Function(String path)? ruleSetFileExists;
+
+  /// TUN 提权检查注入（测试用）；默认 Windows 管理员组判读。
+  final Future<bool> Function()? elevationProbe;
+
+  /// 平台判读注入（测试用）；默认真实平台。
+  final bool? isWindowsOverride;
+
+  bool get _isWindows => isWindowsOverride ?? Platform.isWindows;
 
   HopConnectionState _state = HopConnectionState.disconnected;
   HopConnectionState get state => _state;
@@ -168,6 +179,10 @@ class ConnectionController extends ChangeNotifier {
     if (result == ProxyRecovery.restored) {
       startupNotice = '检测到上次异常退出残留的系统代理，已恢复开启前的原值';
       notifyListeners();
+    } else if (result == ProxyRecovery.userChanged) {
+      // 残留期间用户已改动：不覆盖原值，但必须提示清理了备份。
+      startupNotice = '检测到上次异常退出残留记录，系统代理已被改动，未覆盖当前设置';
+      notifyListeners();
     }
   }
 
@@ -185,14 +200,24 @@ class ConnectionController extends ChangeNotifier {
       _setState(HopConnectionState.broken, error: '当前是演示数据，不能真实连接；导入真实节点后重试');
       return;
     }
+    // TUN 数据面（第十二步）：管理员权限、无常驻服务；未提权
+    // 明确报错不留假开关，未启动核心、不写系统代理。
     if (proxyMode == ProxyMode.tun) {
-      _setState(
-        HopConnectionState.broken,
-        error: 'TUN 数据面尚未接入（提权原型已备），请先用系统代理模式',
-      );
-      return;
-    }
-    if (proxyGuard == null) {
+      final elevated =
+          await (elevationProbe ??
+              () => const WindowsElevationChecker().isElevated())();
+      final entry = tunEntryState(isWindows: _isWindows, elevated: elevated);
+      if (entry != TunEntryState.ready) {
+        _setState(
+          HopConnectionState.broken,
+          error: entry == TunEntryState.unsupported
+              ? 'TUN 是 Windows 版功能，当前平台不支持；未启动核心'
+              : 'TUN 需要管理员权限：以管理员身份重启 HopStar 后再开 TUN；'
+                    '未提权时系统代理模式可完整使用，未启动核心',
+        );
+        return;
+      }
+    } else if (proxyGuard == null) {
       _setState(HopConnectionState.broken, error: '当前平台不支持系统代理模式（Windows 版功能）');
       return;
     }
@@ -203,6 +228,7 @@ class ConnectionController extends ChangeNotifier {
         routeMode: routeMode,
         topology: topology,
         antiLeak: antiLeakEnabled,
+        proxyMode: proxyMode,
         ruleSets: ruleSets,
       );
       _plan = plan;
@@ -214,8 +240,10 @@ class ConnectionController extends ChangeNotifier {
           exists: ruleSetFileExists,
         );
         if (missing.isNotEmpty) {
-          _setState(HopConnectionState.broken,
-              error: missingRuleSetMessage(missing));
+          _setState(
+            HopConnectionState.broken,
+            error: missingRuleSetMessage(missing),
+          );
           return;
         }
       }
@@ -253,7 +281,10 @@ class ConnectionController extends ChangeNotifier {
         return;
       }
       // 核心确认可连后才写系统代理，避免代理指向未就绪端口。
-      proxyGuard!.enable(server: LocalPorts.systemProxyServer);
+      // TUN 模式全量流量走 tun 入站，不写系统代理。
+      if (proxyMode == ProxyMode.systemProxy) {
+        proxyGuard!.enable(server: LocalPorts.systemProxyServer);
+      }
       _connectedAt = DateTime.now();
       _setState(HopConnectionState.connected);
       _startTrafficSampling();
@@ -279,12 +310,25 @@ class ConnectionController extends ChangeNotifier {
   void _handleCrash(CoreKind kind, int exitCode, List<String> output) {
     _stopTrafficSampling();
     _connectedAt = null;
+    final wasTun = _plan?.proxyMode == ProxyMode.tun;
+    if (wasTun) {
+      // TUN 核心崩溃后路由/WFP 随进程消失，流量可能直连：
+      // 立即写系统代理指向失效端口作部分 kill-switch（只覆盖
+      // 认系统代理的应用，真机须验残余泄露面，见验证清单）。
+      // 备份原值走守卫，点断开恢复。
+      try {
+        proxyGuard?.enable(server: LocalPorts.systemProxyServer);
+      } catch (_) {
+        // 写失败不掩盖崩溃本身，错误文案照常上报。
+      }
+    }
     // 系统代理保持指向失效端口：断网可接受，恢复直连即泄露。
     _setState(
       HopConnectionState.broken,
       error:
-          '${kind.label} 异常退出（退出码 $exitCode），系统代理保持指向失效端口'
-          '防止直连泄露；点断开恢复原值，或重试连接。'
+          '${kind.label} 异常退出（退出码 $exitCode），'
+          '${wasTun ? 'TUN 已断，已写系统代理指向失效端口防直连泄露（部分覆盖）' : '系统代理保持指向失效端口防止直连泄露'}；'
+          '点断开恢复原值，或重试连接。'
           '${output.isEmpty ? '' : '最近输出：${output.take(3).join(' / ')}'}',
     );
   }

@@ -451,7 +451,7 @@ class _SettingsPageState extends State<SettingsPage> {
         '',
         _sectionContent([
           Text(
-            'TUN 数据面（阻断项，单独推进）、WinINet 系统代理刷新、'
+            'TUN 数据面与 WinINet 刷新已接入待真机验证、'
             '开机自启尚未接入。单应用代理 Windows 做不到同等能力，'
             '列差异不做占位。UI 二级页细节待同状态截图并排审，'
             '未落地前不算 UI 全部做完。',
