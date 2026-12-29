@@ -28,7 +28,8 @@ void main() {
     await tester.pump();
     // 设置二级分类：点分类进二级页看真实内容。
     // 设置分类名对齐 Android 六类。
-    expect(find.text('选一个分类'), findsOneWidget);
+    expect(find.text('选一个分类，日常不用改'), findsOneWidget);
+    expect(find.text('设置'), findsWidgets);
     for (final title in ['路由规则', '连接与分应用', 'DNS 防泄露', '界面', '高级与订阅备份', '关于']) {
       expect(find.text(title), findsOneWidget);
     }
@@ -280,9 +281,13 @@ void main() {
     final searchY = tester.getTopLeft(find.byType(TextField)).dy;
     final newChainY = tester.getTopLeft(find.text('新建链式组合')).dy;
     expect(searchY, lessThan(newChainY));
+    // 第三轮：新建两卡在分组芯片上方，副标题补点选即切换。
+    final chipY = tester.getTopLeft(find.textContaining('全部（')).dy;
+    expect(newChainY, lessThan(chipY));
+    expect(find.textContaining('点选即切换'), findsOneWidget);
     await tester.tap(find.text('订阅').first);
     await tester.pump();
-    expect(find.textContaining('共 1 个订阅'), findsOneWidget);
+    expect(find.text('节点按订阅分组，更新后自动同步到服务器列表'), findsOneWidget);
     expect(find.text('https://example.com/***'), findsOneWidget);
     expect(find.text('节点 1 个'), findsOneWidget);
     expect(find.textContaining('上次更新 未更新'), findsOneWidget);

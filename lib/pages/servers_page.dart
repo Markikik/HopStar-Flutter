@@ -381,7 +381,7 @@ class _ServersPageState extends State<ServersPage> {
                   ),
                   Text(
                     '共 ${_allNodes.length} 个节点 · '
-                    '${_groups.length - 1} 个分组',
+                    '${_groups.length - 1} 个分组 · 点选即切换',
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
                 ],
@@ -391,7 +391,7 @@ class _ServersPageState extends State<ServersPage> {
             ],
           ),
           const SizedBox(height: 16),
-          // Android 顺序：搜索加绿色测速在上，新建两卡在下。
+          // Android 顺序：搜索加绿色测速在上，新建两卡在分组芯片上方。
           Row(
             children: [
               Expanded(
@@ -440,6 +440,38 @@ class _ServersPageState extends State<ServersPage> {
                 onChanged: (value) {
                   if (value != null) setState(() => _sort = value);
                 },
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _entryCard(
+                  context,
+                  icon: Icons.link,
+                  title: '新建链式组合',
+                  subtitle: '出口到落地逐跳串联',
+                  onTap: widget.appState == null
+                      ? null
+                      : () => Navigator.push(
+                          context,
+                          MaterialPageRoute<void>(
+                            builder: (_) =>
+                                ChainEditorPage(appState: widget.appState!),
+                          ),
+                        ),
+                ),
+              ),
+              const SizedBox(width: HopLayout.cardGap),
+              Expanded(
+                child: _entryCard(
+                  context,
+                  icon: Icons.add_location_alt_outlined,
+                  title: '添加落地节点',
+                  subtitle: '手动添加 SOCKS5 落地（账号密码认证）',
+                  onTap: widget.appState == null ? null : _addLandingNode,
+                ),
               ),
             ],
           ),
@@ -498,38 +530,6 @@ class _ServersPageState extends State<ServersPage> {
               ),
             ),
           ],
-          const SizedBox(height: HopLayout.cardGap),
-          Row(
-            children: [
-              Expanded(
-                child: _entryCard(
-                  context,
-                  icon: Icons.link,
-                  title: '新建链式组合',
-                  subtitle: '出口到落地逐跳串联',
-                  onTap: widget.appState == null
-                      ? null
-                      : () => Navigator.push(
-                          context,
-                          MaterialPageRoute<void>(
-                            builder: (_) =>
-                                ChainEditorPage(appState: widget.appState!),
-                          ),
-                        ),
-                ),
-              ),
-              const SizedBox(width: HopLayout.cardGap),
-              Expanded(
-                child: _entryCard(
-                  context,
-                  icon: Icons.add_location_alt_outlined,
-                  title: '添加落地节点',
-                  subtitle: '手动添加 SOCKS5 落地（账号密码认证）',
-                  onTap: widget.appState == null ? null : _addLandingNode,
-                ),
-              ),
-            ],
-          ),
           const SizedBox(height: HopLayout.cardGap),
           Row(
             children: [

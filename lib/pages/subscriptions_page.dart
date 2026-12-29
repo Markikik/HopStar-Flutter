@@ -311,9 +311,7 @@ class SubscriptionsPage extends StatelessWidget {
                           style: Theme.of(context).textTheme.headlineMedium,
                         ),
                         Text(
-                          '共 ${subs.length} 个订阅 · '
-                          '${appState.nodes.length} 个节点 · '
-                          '已启用 ${subs.where((s) => s.enabled).length} 个',
+                          '节点按订阅分组，更新后自动同步到服务器列表',
                           style: Theme.of(context).textTheme.titleSmall,
                         ),
                       ],

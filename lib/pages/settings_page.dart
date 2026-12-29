@@ -571,17 +571,16 @@ class _SettingsPageState extends State<SettingsPage> {
                   children: [
                     Text(
                       'HopStar',
-                      style: Theme.of(context).textTheme.headlineMedium,
-                    ),
-                    Text(
-                      '选一个分类',
-                      style: Theme.of(context).textTheme.titleSmall,
+                      style: Theme.of(context).textTheme.titleLarge,
                     ),
                   ],
                 ),
               ),
             ],
           ),
+          const SizedBox(height: 16),
+          Text('设置', style: Theme.of(context).textTheme.headlineMedium),
+          Text('选一个分类，日常不用改', style: Theme.of(context).textTheme.titleSmall),
           const SizedBox(height: 16),
           for (final (title, subtitle, icon, indexes) in categories)
             Card(
