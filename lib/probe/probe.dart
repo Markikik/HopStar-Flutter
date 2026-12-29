@@ -7,8 +7,11 @@
 // - IP 质量 12 源并行一次出结果不渐进，连通时检测走代理出口，
 //   失败显示未知，不回退直连；13 服务真实出口同理，
 //   Bilibili 只直连或未知，不报假出口。
-// 12 源与 13 服务名单为 Lucika 注入（连接聊天 2026-12-29）；
-// 各源查询路径为 Windows 侧实现，待逐页审计核对【未核实路径】。
+// 12 源查询路径与 13 服务目标为 Lucika 2026-12-29 核对口径
+// （连接聊天原件）：ident.me/json 回复 IP 须与出口一致；
+// spamcop 走 Cloudflare DoH 查反转 IPv4 的 bl.spamcop.net A 记录，
+// 仅 IPv4；单源失败只缩小报告集，分母只算有响应的源；
+// 真实出口归因靠核心出站计数，含糊显示出口未知。
 // 测不到一律未知，不推定。
 import 'dart:async';
 import 'dart:convert';
@@ -438,20 +441,22 @@ Future<LatencyResult> measureServiceConnect(
   }
 }
 
-/// IP 质量源定义：名称 + 经出口请求的 URL + 响应字段提取。
-/// 名单为 Lucika 注入；URL 中 {ip} 占位在拿到出口 IP 后替换，
-/// 查询路径待审计核对【未核实路径】，失败一律未知。
+enum IpQualityKind { exitEcho, query, spamcopDoh }
+
+/// IP 质量源定义（Lucika 2026-12-29 核对路径）：
+/// URL 中 {ip} 为出口 IP 编码后替换；失败一律未知，
+/// 单源失败只缩小报告集、不让整次检测失败。
 class IpQualitySource {
   const IpQualitySource({
     required this.name,
     required this.url,
     this.jsonField,
+    this.kind = IpQualityKind.query,
   });
   final String name;
   final Uri url;
-
-  /// JSON 响应里取值的字段名；null 表示整段文本截断展示。
   final String? jsonField;
+  final IpQualityKind kind;
 }
 
 class IpQualityResult {
@@ -461,15 +466,23 @@ class IpQualityResult {
   /// null 表示测不到，界面显示未知。
   final String? value;
   final String? error;
+
+  /// 有响应才进报告集分母（Lucika 口径）。
+  bool get responded => value != null;
 }
 
-/// 13 服务项定义：名称 + 经出口连通性目标。
+/// 报告集分母：只算有响应的源。
+int ipQualityRespondedCount(List<IpQualityResult> results) =>
+    results.where((r) => r.responded).length;
+
+/// 13 服务项定义（Lucika 核对目标，均为 https）。
 class ServiceCheck {
   const ServiceCheck({
     required this.name,
     required this.host,
     this.port = 443,
     this.directOnly = false,
+    this.url,
   });
   final String name;
   final String host;
@@ -477,26 +490,36 @@ class ServiceCheck {
 
   /// Bilibili 只直连或未知，不经出口报假结果。
   final bool directOnly;
+
+  /// 核对目标 URL；null 时只做 CONNECT 连通（测试假服务）。
+  final Uri? url;
 }
 
-/// Lucika 注入的 IP 质量 12 源（2026-12-29）。
+/// Lucika 核对的 IP 质量 12 源查询路径（2026-12-29）。
 final ipQualitySources = <IpQualitySource>[
-  IpQualitySource(name: 'ident.me', url: Uri.parse('https://ident.me/')),
+  IpQualitySource(
+    name: 'ident.me',
+    url: Uri.parse('https://ident.me/json'),
+    jsonField: 'ip',
+    kind: IpQualityKind.exitEcho,
+  ),
   IpQualitySource(
     name: 'ip-api.com',
-    url: Uri.parse('http://ip-api.com/json/'),
+    url: Uri.parse(
+      'http://ip-api.com/json/{ip}?fields=status,isp,org,as,mobile,proxy,hosting',
+    ),
   ),
   IpQualitySource(
     name: 'ipquery.io',
-    url: Uri.parse('https://api.ipquery.io/'),
+    url: Uri.parse('https://api.ipquery.io/{ip}?format=json'),
   ),
   IpQualitySource(
     name: 'iplocate.io',
-    url: Uri.parse('https://www.iplocate.io/api/lookup/'),
+    url: Uri.parse('https://iplocate.io/api/lookup/{ip}'),
   ),
   IpQualitySource(
     name: 'proxycheck.io',
-    url: Uri.parse('https://proxycheck.io/v2/{ip}?vpn=1&asn=1'),
+    url: Uri.parse('https://proxycheck.io/v3/{ip}'),
   ),
   IpQualitySource(
     name: 'ipapi.is',
@@ -504,11 +527,11 @@ final ipQualitySources = <IpQualitySource>[
   ),
   IpQualitySource(
     name: 'ipregistry.co',
-    url: Uri.parse('https://api.ipregistry.co/'),
+    url: Uri.parse('https://api.ipregistry.co/{ip}?key=tryout'),
   ),
   IpQualitySource(
     name: 'ip2location.io',
-    url: Uri.parse('https://api.ip2location.io/'),
+    url: Uri.parse('https://api.ip2location.io/?ip={ip}'),
   ),
   IpQualitySource(
     name: 'onionoo.torproject.org',
@@ -524,7 +547,8 @@ final ipQualitySources = <IpQualitySource>[
   ),
   IpQualitySource(
     name: 'spamcop.net',
-    url: Uri.parse('https://www.spamcop.net/bl.shtml?{ip}'),
+    url: Uri.parse('https://cloudflare-dns.com/dns-query'),
+    kind: IpQualityKind.spamcopDoh,
   ),
 ];
 
@@ -542,71 +566,211 @@ final nativeBroadcastSources = <IpQualitySource>[
   ),
 ];
 
-/// Lucika 注入的 13 服务（2026-12-29）；连通目标主机为
-/// Windows 侧实现，待审计核对。
-const serviceChecks = <ServiceCheck>[
-  ServiceCheck(name: 'Google', host: 'www.google.com'),
-  ServiceCheck(name: 'GitHub', host: 'github.com'),
-  ServiceCheck(name: 'YouTube', host: 'www.youtube.com'),
-  ServiceCheck(name: 'ChatGPT', host: 'chatgpt.com'),
-  ServiceCheck(name: 'Claude', host: 'claude.ai'),
-  ServiceCheck(name: 'Gemini', host: 'gemini.google.com'),
-  ServiceCheck(name: 'Netflix', host: 'www.netflix.com'),
-  ServiceCheck(name: 'Disney+', host: 'www.disneyplus.com'),
-  ServiceCheck(name: 'Prime Video', host: 'www.primevideo.com'),
-  ServiceCheck(name: 'Spotify', host: 'open.spotify.com'),
-  ServiceCheck(name: 'TikTok', host: 'www.tiktok.com'),
-  ServiceCheck(name: 'Bilibili', host: 'www.bilibili.com', directOnly: true),
-  ServiceCheck(name: 'Apple 中国', host: 'www.apple.com.cn'),
+/// Lucika 核对的 13 服务目标（2026-12-29，均为 https）。
+final serviceChecks = <ServiceCheck>[
+  ServiceCheck(
+    name: 'Google',
+    host: 'www.google.com',
+    url: Uri.parse('https://www.google.com/generate_204'),
+  ),
+  ServiceCheck(
+    name: 'GitHub',
+    host: 'api.github.com',
+    url: Uri.parse('https://api.github.com/zen'),
+  ),
+  ServiceCheck(
+    name: 'YouTube',
+    host: 'www.youtube.com',
+    url: Uri.parse('https://www.youtube.com/generate_204'),
+  ),
+  ServiceCheck(
+    name: 'ChatGPT',
+    host: 'api.openai.com',
+    url: Uri.parse('https://api.openai.com/v1/models'),
+  ),
+  ServiceCheck(
+    name: 'Claude',
+    host: 'claude.ai',
+    url: Uri.parse('https://claude.ai/favicon.ico'),
+  ),
+  ServiceCheck(
+    name: 'Gemini',
+    host: 'gemini.google.com',
+    url: Uri.parse('https://gemini.google.com/favicon.ico'),
+  ),
+  ServiceCheck(
+    name: 'Netflix',
+    host: 'www.netflix.com',
+    url: Uri.parse('https://www.netflix.com/favicon.ico'),
+  ),
+  ServiceCheck(
+    name: 'Disney+',
+    host: 'www.disneyplus.com',
+    url: Uri.parse('https://www.disneyplus.com/favicon.ico'),
+  ),
+  ServiceCheck(
+    name: 'Prime Video',
+    host: 'www.primevideo.com',
+    url: Uri.parse('https://www.primevideo.com/favicon.ico'),
+  ),
+  ServiceCheck(
+    name: 'Spotify',
+    host: 'open.spotify.com',
+    url: Uri.parse('https://open.spotify.com/favicon.ico'),
+  ),
+  ServiceCheck(
+    name: 'TikTok',
+    host: 'www.tiktok.com',
+    url: Uri.parse('https://www.tiktok.com/favicon.ico'),
+  ),
+  ServiceCheck(
+    name: 'Bilibili',
+    host: 'www.bilibili.com',
+    directOnly: true,
+    url: Uri.parse('https://www.bilibili.com/favicon.ico'),
+  ),
+  ServiceCheck(
+    name: 'Apple 中国',
+    host: 'www.apple.com.cn',
+    url: Uri.parse('https://www.apple.com.cn/favicon.ico'),
+  ),
 ];
 
 class ServiceResult {
-  const ServiceResult({required this.name, this.reachable, this.ms, this.note});
+  const ServiceResult({
+    required this.name,
+    this.reachable,
+    this.ms,
+    this.note,
+    this.exitAttributed = false,
+  });
   final String name;
 
   /// null 表示测不到（未知），不推定。
   final bool? reachable;
   final int? ms;
   final String? note;
+
+  /// 真实出口归因靠核心出站计数：计数明确增长才为 true，
+  /// 含糊/无计数显示出口未知，不报假出口。
+  final bool exitAttributed;
 }
 
-/// IP 质量并行探测：全部经本地 SOCKS 出口请求，失败未知、
-/// 不回退直连；12 源一次出结果不渐进。带 {ip} 占位的源
-/// 先用首个无占位源拿出口 IP 再并行查，拿不到则该源未知。
+/// IP 质量并行探测：先经出口 ident.me/json 拿出口 IP
+/// （回复 IP 须与已知出口一致，不一致整源未知且不拿它查其余源），
+/// 其余源并行一次出结果不渐进；单源失败只缩小报告集，
+/// 分母只算有响应的源；失败未知、不回退直连。
 Future<List<IpQualityResult>> probeIpQuality(
   List<IpQualitySource> sources, {
   int socksPort = LocalPorts.socks,
   Duration timeout = const Duration(seconds: 10),
+  String? expectedExitIp,
+  Uri? spamcopDohBase,
 }) async {
+  final echo = sources.where((s) => s.kind == IpQualityKind.exitEcho);
+  IpQualityResult? echoResult;
   String? exitIp;
-  final plain = sources.where((s) => !s.url.toString().contains('{ip}'));
-  if (plain.isNotEmpty &&
-      sources.any((s) => s.url.toString().contains('{ip}'))) {
-    final first = await _probeOneSource(
-      plain.first,
+  if (echo.isNotEmpty) {
+    echoResult = await _probeOneSource(
+      echo.first,
       socksPort: socksPort,
       timeout: timeout,
     );
-    final match = RegExp(r'\d+\.\d+\.\d+\.\d+').firstMatch(first.value ?? '');
-    exitIp = match?.group(0);
+    final replied = echoResult.value?.trim();
+    if (replied != null && replied.isNotEmpty) {
+      if (expectedExitIp != null && replied != expectedExitIp) {
+        echoResult = IpQualityResult(
+          name: echo.first.name,
+          error: '回复 IP 与出口不一致',
+        );
+      } else {
+        exitIp = replied;
+      }
+    }
   }
-  return Future.wait([
-    for (final source in sources)
-      if (source.url.toString().contains('{ip}') && exitIp == null)
+  final rest = sources.where((s) => s.kind != IpQualityKind.exitEcho);
+  final restResults = await Future.wait([
+    for (final source in rest)
+      if (exitIp == null)
         Future.value(IpQualityResult(name: source.name, error: '未拿到出口 IP'))
+      else if (source.kind == IpQualityKind.spamcopDoh)
+        _probeSpamcop(
+          source,
+          exitIp,
+          socksPort: socksPort,
+          timeout: timeout,
+          dohBase: spamcopDohBase,
+        )
       else
         _probeOneSource(
           IpQualitySource(
             name: source.name,
             url: Uri.parse(
-              source.url.toString().replaceAll('{ip}', exitIp ?? ''),
+              source.url.toString().replaceAll(
+                '{ip}',
+                Uri.encodeComponent(exitIp),
+              ),
             ),
             jsonField: source.jsonField,
+            kind: source.kind,
           ),
           socksPort: socksPort,
           timeout: timeout,
         ),
   ]);
+  final byName = {
+    if (echoResult != null) echoResult.name: echoResult,
+    for (final r in restResults) r.name: r,
+  };
+  return [for (final s in sources) byName[s.name]!];
+}
+
+/// spamcop：Cloudflare DoH 查反转 IPv4 的 bl.spamcop.net A 记录，
+/// 仅 IPv4；有 A 记录为已列入，NXDOMAIN/无 A 为未列入。
+Future<IpQualityResult> _probeSpamcop(
+  IpQualitySource source,
+  String exitIp, {
+  required int socksPort,
+  required Duration timeout,
+  Uri? dohBase,
+}) async {
+  final parts = exitIp.split('.');
+  if (parts.length != 4 || parts.any((p) => int.tryParse(p) == null)) {
+    return IpQualityResult(name: source.name, error: '仅 IPv4，出口非 IPv4');
+  }
+  final reversed = parts.reversed.join('.');
+  final base = dohBase ?? source.url;
+  final url = base.replace(
+    queryParameters: {'name': '$reversed.bl.spamcop.net', 'type': 'A'},
+  );
+  try {
+    final body = await _httpGetViaSocks(
+      url,
+      socksPort: socksPort,
+      timeout: timeout,
+      accept: 'application/dns-json',
+    );
+    final decoded = jsonDecode(body);
+    if (decoded is Map) {
+      final answers = decoded['Answer'];
+      if (answers is List) {
+        for (final a in answers) {
+          if (a is Map && a['type'] == 1 && a['data'] is String) {
+            return IpQualityResult(
+              name: source.name,
+              value: '已列入 ${a['data']}',
+            );
+          }
+        }
+      }
+      if (decoded['Status'] == 3 || answers == null) {
+        return IpQualityResult(name: source.name, value: '未列入');
+      }
+    }
+    return IpQualityResult(name: source.name, error: 'DoH 响应无法判读');
+  } catch (e) {
+    return IpQualityResult(name: source.name, error: '$e');
+  }
 }
 
 Future<IpQualityResult> _probeOneSource(
@@ -637,35 +801,78 @@ Future<IpQualityResult> _probeOneSource(
   }
 }
 
-/// 13 服务真实出口连通性：经 SOCKS 出口逐项 CONNECT，失败未知。
+/// 13 服务真实出口连通性：经 SOCKS 出口逐项请求核对目标
+/// （generate_204/zen/models/favicon），拿到 HTTP 响应即连通
+/// （models 未授权 401 也算连通），失败未知、不回退直连。
+/// 真实出口归因靠核心出站计数 [outboundCounter]：探测前后
+/// 计数明确增长才标出口归因，含糊/无计数显示出口未知。
 Future<List<ServiceResult>> probeServices(
   List<ServiceCheck> services, {
   int socksPort = LocalPorts.socks,
   Duration timeout = const Duration(seconds: 8),
-}) {
-  return Future.wait([
+  Future<int?> Function()? outboundCounter,
+}) async {
+  final before = outboundCounter == null ? null : await outboundCounter();
+  final results = await Future.wait([
     for (final service in services)
       () async {
         if (service.directOnly) {
           return ServiceResult(name: service.name, note: '只直连或未知');
         }
-        final r = await measureServiceConnect(
-          service.host,
-          service.port,
-          socksPort: socksPort,
-          timeout: timeout,
-        );
-        return ServiceResult(
-          name: service.name,
-          reachable: r.measured ? true : null,
-          ms: r.ms,
-        );
+        final watch = Stopwatch()..start();
+        try {
+          final url = service.url;
+          if (url == null) {
+            final r = await measureServiceConnect(
+              service.host,
+              service.port,
+              socksPort: socksPort,
+              timeout: timeout,
+            );
+            return ServiceResult(
+              name: service.name,
+              reachable: r.measured ? true : null,
+              ms: r.ms,
+              note: r.measured ? '出口未知' : null,
+            );
+          }
+          final status = await _httpStatusViaSocks(
+            url,
+            socksPort: socksPort,
+            timeout: timeout,
+          );
+          watch.stop();
+          return ServiceResult(
+            name: service.name,
+            reachable: true,
+            ms: watch.elapsedMilliseconds,
+            note: 'HTTP $status · 出口未知',
+          );
+        } catch (_) {
+          return ServiceResult(name: service.name);
+        }
       }(),
   ]);
+  final after = outboundCounter == null ? null : await outboundCounter();
+  final attributed = before != null && after != null && after > before;
+  if (!attributed) return results;
+  return [
+    for (final r in results)
+      if (r.reachable == true)
+        ServiceResult(
+          name: r.name,
+          reachable: r.reachable,
+          ms: r.ms,
+          note: r.note?.replaceAll('出口未知', '出口已归因'),
+          exitAttributed: true,
+        )
+      else
+        r,
+  ];
 }
 
-/// 经 SOCKS 出口发 HTTP/HTTPS GET，返回响应体文本。
-Future<String> _httpGetViaSocks(
+/// 经 SOCKS 出口发 GET 只取状态码（13 服务目标判连通）。
+Future<int> _httpStatusViaSocks(
   Uri url, {
   required int socksPort,
   required Duration timeout,
@@ -690,7 +897,51 @@ Future<String> _httpGetViaSocks(
     'GET $path$query HTTP/1.1\r\n'
     'Host: ${url.host}\r\n'
     'User-Agent: HopStar/0.1.0\r\n'
-    'Accept: application/json, text/plain\r\n'
+    'Connection: close\r\n\r\n',
+  );
+  final bytes = <int>[];
+  await for (final chunk in stream.timeout(timeout)) {
+    bytes.addAll(chunk);
+    if (utf8.decode(bytes, allowMalformed: true).contains('\r\n\r\n')) {
+      break;
+    }
+    if (bytes.length > 64 * 1024) break;
+  }
+  socket.destroy();
+  final text = utf8.decode(bytes, allowMalformed: true);
+  final status = int.tryParse(text.split(' ')[1]) ?? 0;
+  if (status == 0) throw const SocketException('服务响应不是 HTTP');
+  return status;
+}
+
+/// 经 SOCKS 出口发 HTTP/HTTPS GET，返回响应体文本。
+Future<String> _httpGetViaSocks(
+  Uri url, {
+  required int socksPort,
+  required Duration timeout,
+  String accept = 'application/json, text/plain',
+}) async {
+  final port = url.hasPort ? url.port : (url.scheme == 'https' ? 443 : 80);
+  final conn = await socks5Connect(
+    url.host,
+    port,
+    socksPort: socksPort,
+    timeout: timeout,
+  );
+  Socket socket = conn.socket;
+  Stream<List<int>> stream = conn.stream;
+  if (url.scheme == 'https') {
+    conn.detachForTls();
+    socket = await SecureSocket.secure(socket, host: url.host).timeout(timeout);
+    stream = socket;
+  }
+  final path = url.path.isEmpty ? '/' : url.path;
+  final query = url.hasQuery ? '?${url.query}' : '';
+  socket.write(
+    'GET $path$query HTTP/1.1\r\n'
+    'Host: ${url.host}\r\n'
+    'User-Agent: HopStar/0.1.0\r\n'
+    'Accept: $accept\r\n'
     'Connection: close\r\n\r\n',
   );
   final bytes = <int>[];

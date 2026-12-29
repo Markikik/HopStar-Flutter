@@ -180,8 +180,14 @@ void main() {
 
     final quality = await probeIpQuality([
       IpQualitySource(
+        name: 'ident.me',
+        url: Uri.parse('http://quality.example.test/json'),
+        jsonField: 'ip',
+        kind: IpQualityKind.exitEcho,
+      ),
+      IpQualitySource(
         name: '假源',
-        url: Uri.parse('http://quality.example.test/ip'),
+        url: Uri.parse('http://quality.example.test/{ip}'),
         jsonField: 'ip',
       ),
       IpQualitySource(
@@ -191,7 +197,9 @@ void main() {
       ),
     ], socksPort: socks.port);
     expect(quality[0].value, '203.0.113.7', reason: quality[0].error ?? '');
-    expect(quality[1].value, isNull);
+    expect(quality[1].value, '203.0.113.7');
+    expect(quality[2].value, isNull);
+    expect(ipQualityRespondedCount(quality), 2);
 
     final services = await probeServices([
       const ServiceCheck(name: '假服务', host: 'svc.example.test'),
@@ -294,5 +302,143 @@ void main() {
     );
     // IP 字面量直通。
     expect(await resolveNodeDomain('203.0.113.9'), '203.0.113.9');
+  });
+
+  test('核对路径：12源URL、13服务目标、spamcop与归因判读', () async {
+    final urls = {for (final s in ipQualitySources) s.name: s.url.toString()};
+    expect(urls['ident.me'], 'https://ident.me/json');
+    expect(
+      urls['ip-api.com'],
+      contains('fields=status,isp,org,as,mobile,proxy,hosting'),
+    );
+    expect(urls['proxycheck.io'], contains('proxycheck.io/v3/'));
+    expect(urls['ipregistry.co'], contains('key=tryout'));
+    expect(urls['greynoise.io'], contains('/v3/community/'));
+    final svc = {for (final c in serviceChecks) c.name: c.url.toString()};
+    expect(svc['Google'], 'https://www.google.com/generate_204');
+    expect(svc['GitHub'], 'https://api.github.com/zen');
+    expect(svc['ChatGPT'], 'https://api.openai.com/v1/models');
+    expect(svc['Claude'], 'https://claude.ai/favicon.ico');
+    expect(svc['Apple 中国'], 'https://www.apple.com.cn/favicon.ico');
+
+    // 本地假 HTTP：ident 回复、DoH 已列入/未列入、服务 401。
+    final http = await HttpServer.bind('127.0.0.1', 0);
+    addTearDown(() => http.close(force: true));
+    http.listen((request) {
+      final q = request.uri.queryParameters;
+      if (request.uri.path == '/dns-query') {
+        final listed = (q['name'] ?? '').startsWith('7.113.0.203.');
+        request.response
+          ..headers.contentType = ContentType.json
+          ..write(
+            jsonEncode(
+              listed
+                  ? {
+                      'Status': 0,
+                      'Answer': [
+                        {'type': 1, 'data': '127.0.0.2'},
+                      ],
+                    }
+                  : {'Status': 3},
+            ),
+          )
+          ..close();
+      } else if (request.uri.path == '/v1/models') {
+        request.response
+          ..statusCode = 401
+          ..write('{}')
+          ..close();
+      } else {
+        request.response
+          ..headers.contentType = ContentType.json
+          ..write(jsonEncode({'ip': '203.0.113.7'}))
+          ..close();
+      }
+    });
+    final socks = await ServerSocket.bind('127.0.0.1', 0);
+    addTearDown(socks.close);
+    socks.listen((client) async {
+      final buffer = <int>[];
+      var stage = 0;
+      Socket? upstream;
+      client.listen((chunk) async {
+        if (stage == 2) {
+          upstream?.add(chunk);
+          return;
+        }
+        buffer.addAll(chunk);
+        if (stage == 0 && buffer.length >= 3) {
+          buffer.clear();
+          stage = 1;
+          client.add([0x05, 0x00]);
+        } else if (stage == 1 && buffer.length >= 5) {
+          final hostLen = buffer[4];
+          if (buffer.length < 5 + hostLen + 2) return;
+          buffer.clear();
+          stage = 2;
+          upstream = await Socket.connect('127.0.0.1', http.port);
+          client.add([0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 80]);
+          upstream!.listen(client.add, onDone: client.destroy);
+        }
+      }, onDone: () => upstream?.destroy());
+    });
+
+    List<IpQualitySource> sources(String echoIp) => [
+      IpQualitySource(
+        name: 'ident.me',
+        url: Uri.parse('http://ident.example.test/json'),
+        jsonField: 'ip',
+        kind: IpQualityKind.exitEcho,
+      ),
+      IpQualitySource(
+        name: 'spamcop.net',
+        url: Uri.parse('https://cloudflare-dns.com/dns-query'),
+        kind: IpQualityKind.spamcopDoh,
+      ),
+      IpQualitySource(
+        name: '坏源',
+        url: Uri.parse('http://bad.example.test/{ip}'),
+        jsonField: 'nope',
+      ),
+    ];
+    final dohBase = Uri.parse('http://doh.example.test/dns-query');
+    final ok = await probeIpQuality(
+      sources('203.0.113.7'),
+      socksPort: socks.port,
+      spamcopDohBase: dohBase,
+    );
+    expect(ok[0].value, '203.0.113.7');
+    expect(ok[1].value, contains('已列入'));
+    expect(ok[2].value, isNull);
+    expect(ipQualityRespondedCount(ok), 2);
+
+    // ident 回复与已知出口不一致：整源未知、其余不查。
+    final mismatch = await probeIpQuality(
+      sources('203.0.113.7'),
+      socksPort: socks.port,
+      expectedExitIp: '198.51.100.9',
+      spamcopDohBase: dohBase,
+    );
+    expect(mismatch[0].value, isNull);
+    expect(mismatch[0].error, contains('不一致'));
+    expect(ipQualityRespondedCount(mismatch), 0);
+
+    // 服务 401 算连通；无计数出口未知，有计数增长才归因。
+    final check = ServiceCheck(
+      name: 'ChatGPT',
+      host: 'api.example.test',
+      url: Uri.parse('http://api.example.test/v1/models'),
+    );
+    final unknown = await probeServices([check], socksPort: socks.port);
+    expect(unknown.single.reachable, isTrue);
+    expect(unknown.single.exitAttributed, isFalse);
+    expect(unknown.single.note, contains('出口未知'));
+    var counter = 10;
+    final attributed = await probeServices(
+      [check],
+      socksPort: socks.port,
+      outboundCounter: () async => counter += 1,
+    );
+    expect(attributed.single.exitAttributed, isTrue);
   });
 }

@@ -504,7 +504,7 @@ class _HomePageState extends State<HomePage> {
                             : r == null
                             ? '未测'
                             : r.reachable == true
-                            ? '${r.ms} ms'
+                            ? '${r.ms} ms${r.exitAttributed ? '' : ' · 出口未知'}'
                             : '未知',
                         style: Theme.of(context).textTheme.bodyMedium,
                       ),
@@ -526,8 +526,11 @@ class _HomePageState extends State<HomePage> {
           Text('IP 质量详情（12 源）', style: Theme.of(context).textTheme.labelLarge),
           const SizedBox(height: HopLayout.groupTitleBottom),
           Text(
-            '12 源并行一次出结果，失败未知、不回退直连；'
-            '原生/广播另经 RIPEstat 与 ARIN RDAP 核对。',
+            _ipQuality.isEmpty
+                ? '12 源并行一次出结果，失败未知、不回退直连；'
+                      '原生/广播另经 RIPEstat 与 ARIN RDAP 核对。'
+                : '有响应 ${ipQualityRespondedCount(_ipQuality)}/12 源'
+                      '（分母只算有响应源），失败未知、不回退直连。',
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 8),
