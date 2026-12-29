@@ -104,6 +104,7 @@ void main() {
     required MemoryStore store,
     bool withBinary = true,
     bool portReady = true,
+    List<int> portConflicts = const [],
   }) {
     final coresDir = Directory('${tempDir.path}/cores')
       ..createSync(recursive: true);
@@ -119,6 +120,7 @@ void main() {
       ),
       proxyGuard: SystemProxyGuard(backend: backend, store: store),
       portProbe: (_) async => portReady,
+      portConflictProbe: (_) async => portConflicts,
     );
   }
 
@@ -133,19 +135,19 @@ void main() {
     final store = MemoryStore();
     final guard = SystemProxyGuard(backend: backend, store: store);
 
-    guard.enable(server: '127.0.0.1:10809');
-    expect(backend.current.server, '127.0.0.1:10809');
+    guard.enable(server: LocalPorts.systemProxyServer);
+    expect(backend.current.server, 'socks=127.0.0.1:10808');
     guard.disable();
     expect(backend.current.server, '10.0.0.1:8080');
     expect(store.state, isNull);
 
     // 异常退出残留：开启后不关闭，下次启动清理恢复原值。
-    guard.enable(server: '127.0.0.1:10809');
+    guard.enable(server: LocalPorts.systemProxyServer);
     expect(guard.recoverOnStartup(), ProxyRecovery.restored);
     expect(backend.current.server, '10.0.0.1:8080');
 
     // 残留期间用户改动：不覆盖。
-    guard.enable(server: '127.0.0.1:10809');
+    guard.enable(server: LocalPorts.systemProxyServer);
     backend.current = const SystemProxySettings(
       enabled: true,
       server: '192.168.1.1:3128',
@@ -169,7 +171,7 @@ void main() {
     await controller.connect([demoMember]);
     expect(controller.state, HopConnectionState.connected);
     expect(backend.current.enabled, isTrue);
-    expect(backend.current.server, '127.0.0.1:${LocalPorts.http}');
+    expect(backend.current.server, LocalPorts.systemProxyServer);
 
     await controller.disconnect();
     expect(controller.state, HopConnectionState.disconnected);
@@ -227,7 +229,7 @@ void main() {
     expect(controller.error, contains('异常退出'));
     // 不恢复原值：恢复直连即泄露。
     expect(backend.current.enabled, isTrue);
-    expect(backend.current.server, '127.0.0.1:${LocalPorts.http}');
+    expect(backend.current.server, LocalPorts.systemProxyServer);
 
     await controller.disconnect();
     expect(backend.current.enabled, isFalse);
@@ -311,14 +313,41 @@ void main() {
     );
   });
 
+  test('端口冲突：明确报错指明端口，不启核心不写系统代理', () async {
+    final starter = FakeStarter();
+    final backend = FakeProxyBackend(
+      const SystemProxySettings(enabled: false, server: '', bypassList: ''),
+    );
+    final controller = buildController(
+      starter: starter,
+      backend: backend,
+      store: MemoryStore(),
+      portConflicts: const [LocalPorts.localDns],
+    );
+    await controller.connect([demoMember]);
+    expect(controller.state, HopConnectionState.broken);
+    expect(controller.error, contains('本地端口被占用'));
+    expect(controller.error, contains('10853'));
+    expect(starter.last, isNull);
+    expect(backend.current.enabled, isFalse);
+  });
+
+  test('本地端口口径：SOCKS 10808、本地 DNS 10853、侧车 10811', () {
+    expect(LocalPorts.socks, 10808);
+    expect(LocalPorts.localDns, 10853);
+    expect(LocalPorts.singBoxSidecar, 10811);
+    expect(LocalPorts.listenAddress, '127.0.0.1');
+    expect(LocalPorts.systemProxyServer, 'socks=127.0.0.1:10808');
+  });
+
   test('reg query 输出解析', () {
     const output = '''
 HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings
     ProxyEnable    REG_DWORD    0x1
-    ProxyServer    REG_SZ    127.0.0.1:10809
+    ProxyServer    REG_SZ    socks=127.0.0.1:10808
 ''';
     expect(parseRegQueryValue(output, 'ProxyEnable'), '1');
-    expect(parseRegQueryValue(output, 'ProxyServer'), '127.0.0.1:10809');
+    expect(parseRegQueryValue(output, 'ProxyServer'), 'socks=127.0.0.1:10808');
     expect(parseRegQueryValue(output, 'ProxyOverride'), isNull);
   });
 }

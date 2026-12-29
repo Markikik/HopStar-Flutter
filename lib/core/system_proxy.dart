@@ -11,7 +11,7 @@ class SystemProxySettings {
 
   final bool enabled;
 
-  /// 如 127.0.0.1:10809；未设置为空串。
+  /// 如 socks=127.0.0.1:10808；未设置为空串。
   final String server;
 
   /// ProxyOverride（绕过列表）；未设置为空串。

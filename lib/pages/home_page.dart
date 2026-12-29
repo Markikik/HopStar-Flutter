@@ -163,9 +163,9 @@ class _HomePageState extends State<HomePage> {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(child: Column(children: left)),
+                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: left)),
                   const SizedBox(width: HopLayout.cardGap),
-                  Expanded(child: Column(children: right)),
+                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: right)),
                 ],
               )
             else

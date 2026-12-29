@@ -1,0 +1,56 @@
+name: Windows 构建
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+# 核心二进制拟固定版本（待 Lucika 确认，见 docs/核心二进制拟固定版本.md）
+env:
+  XRAY_VERSION: v26.12.22
+  XRAY_SHA256: 911102b2e68f91e38c44a54081657c25c586a1f4119a809b68e24c2e382a369d
+  SINGBOX_VERSION: 1.14.10
+  SINGBOX_SHA256: d7511909646e200c4e37ca518755d9c111d890eb41db7314e88c92c5f8005a77
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.0'
+          channel: stable
+      - name: 下载并校验核心二进制（官方发布版，哈希写死）
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force cores-dl | Out-Null
+          Invoke-WebRequest "https://github.com/XTLS/Xray-core/releases/download/$env:XRAY_VERSION/Xray-windows-64.zip" -OutFile cores-dl/xray.zip
+          Invoke-WebRequest "https://github.com/SagerNet/sing-box/releases/download/v$env:SINGBOX_VERSION/sing-box-$env:SINGBOX_VERSION-windows-amd64.zip" -OutFile cores-dl/sing-box.zip
+          if ((Get-FileHash cores-dl/xray.zip -Algorithm SHA256).Hash.ToLower() -ne $env:XRAY_SHA256) { throw 'Xray 包哈希不符' }
+          if ((Get-FileHash cores-dl/sing-box.zip -Algorithm SHA256).Hash.ToLower() -ne $env:SINGBOX_SHA256) { throw 'sing-box 包哈希不符' }
+          Expand-Archive cores-dl/xray.zip -DestinationPath cores-dl/xray
+          Expand-Archive cores-dl/sing-box.zip -DestinationPath cores-dl/sing-box
+      - name: 检查与测试
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+      - name: 构建 Windows 版
+        run: flutter build windows --release
+      - name: 核心二进制入产物 cores 目录
+        shell: pwsh
+        run: |
+          $out = 'build/windows/x64/runner/Release/cores'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item (Get-ChildItem cores-dl/xray -Recurse -Filter xray.exe).FullName $out
+          Copy-Item (Get-ChildItem cores-dl/sing-box -Recurse -Filter sing-box.exe).FullName $out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HopStar-0.1.0-windows-x64
+          path: build/windows/x64/runner/Release

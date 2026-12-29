@@ -6,9 +6,9 @@ import '../models/profile.dart';
 /// 含 AnyTLS/TUIC 整链走 sing-box detour。Windows 双核心外部进程还是
 /// sing-box 单核心，第一里程碑实测对照定，本版两种生成都提供。
 ///
-/// 【未核实】本地入站端口、内置规则集文件与 geo 数据来源、节点域名
-/// 五端点 DoH 竞速与旧缓存兜底（属核心编排层）资料包未给数值，
-/// 本版用占位常量并标注，拿到口径后替换。
+/// 本地入站端口口径已由 Lucika 于 2026-12-29 补齐（见 [LocalPorts]）。
+/// 【未核实】内置规则集文件与 geo 数据来源、节点域名五端点 DoH 竞速
+/// 与旧缓存兜底（属核心编排层）资料包未给数值，本版标注待补。
 
 /// 规则模式：绕过大陆 / 全局 / 直连。
 enum RouteMode {
@@ -28,10 +28,23 @@ class ConfigException implements Exception {
   String toString() => message;
 }
 
-/// 【未核实】本地入站端口占位，待核心编排口径确认。
+/// 本地入站端口（Lucika 2026-12-29 口径）：只监听 127.0.0.1，
+/// 端口被占用时连接前明确报错指明端口，不静默换端口。
 abstract final class LocalPorts {
+  static const listenAddress = '127.0.0.1';
+
+  /// SOCKS 入站（系统代理亦指向此端口，WinINet socks= 形式）。
   static const socks = 10808;
-  static const http = 10809;
+
+  /// 本地 DNS 监听。
+  static const localDns = 10853;
+
+  /// sing-box 侧车入站（双核心形态下侧车监听；单核心形态主入站
+  /// 仍为 [socks]，本端口不启用）。
+  static const singBoxSidecar = 10811;
+
+  /// 系统代理写入值。
+  static const systemProxyServer = 'socks=$listenAddress:$socks';
 }
 
 /// 节点域名解析五端点（IP 直连 DoH，无明文回退）。
@@ -134,12 +147,8 @@ Map<String, Object?> generateXrayConfig({
           'destOverride': ['http', 'tls', 'quic'],
         },
       },
-      {
-        'tag': 'http-in',
-        'port': LocalPorts.http,
-        'listen': '127.0.0.1',
-        'protocol': 'http',
-      },
+      // 本地 DNS 10853 的入站语法待拟固定 Xray 版本确认后接入，
+      // 不凭记忆写配置；端口口径与冲突检查已在编排层落地。
     ],
     'outbounds': outbounds,
     'dns': _xrayDns(),

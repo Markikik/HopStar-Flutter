@@ -24,6 +24,7 @@ class ConnectionController extends ChangeNotifier {
     required this.coreManager,
     required this.proxyGuard,
     this.portProbe,
+    this.portConflictProbe,
     this.topology = CoreTopology.dualCore,
   }) {
     coreManager.onCrash = _handleCrash;
@@ -36,6 +37,10 @@ class ConnectionController extends ChangeNotifier {
 
   /// 本地入站端口探测注入（测试用）；默认真实 Socket 连接。
   final Future<bool> Function(int port)? portProbe;
+
+  /// 端口冲突检查注入（测试用）；默认真实 bind 试占。
+  /// 返回被占用端口清单，空表示无冲突。
+  final Future<List<int>> Function(List<int> ports)? portConflictProbe;
 
   /// 核心形态【未定，实测对照后定】。
   CoreTopology topology;
@@ -122,6 +127,26 @@ class ConnectionController extends ChangeNotifier {
         topology: topology,
       );
       _plan = plan;
+      // 端口冲突明确报错：启动核心前试占本地端口，被占即指明端口停下，
+      // 不静默换端口（换端口会让系统代理与基线口径全部错位）。
+      final neededPorts = <int>[
+        LocalPorts.socks,
+        LocalPorts.localDns,
+        if (plan.kind == CoreKind.singBox &&
+            topology == CoreTopology.dualCore)
+          LocalPorts.singBoxSidecar,
+      ];
+      final conflicts = await (portConflictProbe ?? _bindProbe)(neededPorts);
+      if (conflicts.isNotEmpty) {
+        _setState(
+          HopConnectionState.broken,
+          error:
+              '本地端口被占用：${conflicts.join('、')}（监听 '
+              '${LocalPorts.listenAddress}），请关闭占用程序后重试；'
+              '未启动核心、未写系统代理',
+        );
+        return;
+      }
       await coreManager.start(plan);
       final portReady = await _waitPort(LocalPorts.socks);
       if (!portReady) {
@@ -130,13 +155,13 @@ class ConnectionController extends ChangeNotifier {
           HopConnectionState.broken,
           error:
               '${plan.kind.label} 已启动但本地入站端口 ${LocalPorts.socks}'
-              '【占位未核实】未监听，已停止核心；最近输出：'
+              '未监听，已停止核心；最近输出：'
               '${coreManager.recentOutput.take(3).join(' / ')}',
         );
         return;
       }
       // 核心确认可连后才写系统代理，避免代理指向未就绪端口。
-      proxyGuard!.enable(server: '127.0.0.1:${LocalPorts.http}');
+      proxyGuard!.enable(server: LocalPorts.systemProxyServer);
       _connectedAt = DateTime.now();
       _setState(HopConnectionState.connected);
     } on CoreBinaryMissing catch (e) {
@@ -176,6 +201,23 @@ class ConnectionController extends ChangeNotifier {
       await Future<void>.delayed(const Duration(milliseconds: 150));
     }
     return false;
+  }
+
+  /// 试占端口判冲突：能 bind 即空闲（随即释放），bind 失败即被占。
+  Future<List<int>> _bindProbe(List<int> ports) async {
+    final conflicts = <int>[];
+    for (final port in ports) {
+      try {
+        final server = await ServerSocket.bind(
+          LocalPorts.listenAddress,
+          port,
+        );
+        await server.close();
+      } on SocketException {
+        conflicts.add(port);
+      }
+    }
+    return conflicts;
   }
 
   Future<bool> _socketProbe(int port) async {

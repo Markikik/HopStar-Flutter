@@ -188,7 +188,11 @@ ThemeData buildHopTheme({
       backgroundColor: surface,
       selectedColor: accent.withValues(alpha: 0.18),
       side: BorderSide(color: divider),
-      labelStyle: TextStyle(color: text),
+      labelStyle: TextStyle(
+        color: text,
+        fontFamily: 'Segoe UI',
+        fontFamilyFallback: const ['Microsoft YaHei UI', 'Microsoft YaHei'],
+      ),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
     ),
     scrollbarTheme: ScrollbarThemeData(
