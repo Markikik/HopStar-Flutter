@@ -232,6 +232,8 @@ void main() {
       _FakeController(HopConnectionState.connected),
       act: (t) async {
         await t.drag(find.byType(ListView).first, const Offset(0, -900));
+        await t.pump(const Duration(milliseconds: 600));
+        await t.tap(find.text('真实出口与 IP 质量'));
         // 已连接计时器周期刷新，pumpAndSettle 永不静止，用固定帧。
         await t.pump(const Duration(milliseconds: 600));
       },
@@ -250,7 +252,7 @@ void main() {
     await shoot(tester, '服务器页-分组筛选状态', _FakeController(HopConnectionState.disconnected),
         act: (t) async {
           await nav(t, '服务器');
-          await t.tap(find.text('演示订阅甲').first);
+          await t.tap(find.text('演示订阅甲（2）').first);
           await t.pump(const Duration(milliseconds: 300));
         });
     await shoot(tester, '服务器页-筛选面板', _FakeController(HopConnectionState.disconnected),
@@ -278,13 +280,13 @@ void main() {
     await shoot(tester, '链式组合页', _FakeController(HopConnectionState.disconnected),
         act: (t) async {
           await nav(t, '服务器');
-          await t.tap(find.text('链式组合'));
+          await t.tap(find.text('新建链式组合'));
           await t.pumpAndSettle();
         });
     await shoot(tester, '链编辑器页', _FakeController(HopConnectionState.disconnected),
         act: (t) async {
           await nav(t, '服务器');
-          await t.tap(find.text('链式组合'));
+          await t.tap(find.text('新建链式组合'));
           await t.pumpAndSettle();
           await t.tap(find.byTooltip('编辑').first);
           await t.pumpAndSettle();
@@ -303,36 +305,36 @@ void main() {
     // 设置一级与全部二级。
     await shoot(tester, '设置页', _FakeController(HopConnectionState.disconnected),
         act: (t) => nav(t, '设置'));
+    // 设置按 Android 6 分类重组后逐分类出图。
     for (final title in [
-      '外观',
-      '规则模式',
-      '核心二进制',
-      '防泄露',
-      '探测',
-      '日志',
-      '备份恢复',
-      '开机自启',
-      '尚未接入（明示，不留假开关）',
+      '外观与主题',
+      '规则与核心',
+      '防泄露与探测',
+      '日志与备份',
+      '系统与自启',
       '关于与更新',
     ]) {
-      final short = title.startsWith('尚未接入') ? '尚未接入' : title;
-      await shoot(tester, '设置-$short二级页', _FakeController(HopConnectionState.disconnected),
+      await shoot(tester, '设置-$title二级页', _FakeController(HopConnectionState.disconnected),
           act: (t) => settingsSub(t, title));
     }
     // 日志查看页（假日志）。
     await shoot(tester, '日志查看页', _FakeController(HopConnectionState.disconnected),
         act: (t) async {
-          await settingsSub(t, '日志');
+          await settingsSub(t, '日志与备份');
           await t.tap(find.text('查看日志'));
           await t.pumpAndSettle();
         });
     // 主题色切换入口态：外观页选蓝加浅色。
     await shoot(tester, '设置-外观主题色切换态', _FakeController(HopConnectionState.disconnected),
         act: (t) async {
-          await settingsSub(t, '外观');
+          await settingsSub(t, '外观与主题');
+          await t.ensureVisible(find.text('浅色').first);
+          await t.pump(const Duration(milliseconds: 300));
           await t.tap(find.text('浅色').first);
           await t.pump(const Duration(milliseconds: 300));
-          await t.tap(find.text('蓝').first);
+          await t.ensureVisible(find.text('蓝').first);
+          await t.pump(const Duration(milliseconds: 300));
+          await t.tap(find.widgetWithText(ChoiceChip, '蓝'));
           await t.pumpAndSettle();
         });
   });

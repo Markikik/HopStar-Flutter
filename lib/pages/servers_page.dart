@@ -335,35 +335,71 @@ class _ServersPageState extends State<ServersPage> {
         children: [
           Row(
             children: [
-              Text('服务器', style: Theme.of(context).textTheme.headlineMedium),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '服务器',
+                    style: Theme.of(context).textTheme.headlineMedium,
+                  ),
+                  Text(
+                    '共 ${_allNodes.length} 个节点 · '
+                    '${_groups.length - 1} 个分组 · '
+                    '当前显示 ${nodes.length} 个',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                ],
+              ),
               const SizedBox(width: 12),
               if (!_hasReal) const Chip(label: Text('演示数据')),
               const Spacer(),
-              OutlinedButton.icon(
-                onPressed: widget.appState == null
-                    ? null
-                    : () => Navigator.push(
-                        context,
-                        MaterialPageRoute<void>(
-                          builder: (_) =>
-                              ChainEditorPage(appState: widget.appState!),
-                        ),
-                      ),
-                icon: const Icon(Icons.link, size: 18),
-                label: const Text('链式组合'),
-              ),
-              const SizedBox(width: 8),
               OutlinedButton.icon(
                 onPressed: _filterPanel,
                 icon: const Icon(Icons.filter_list, size: 18),
                 label: Text(_activeFilters == 0 ? '筛选' : '筛选（$_activeFilters）'),
               ),
               const SizedBox(width: 8),
-              OutlinedButton.icon(
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: HopColors.accent,
+                  foregroundColor: HopColors.onAccent,
+                ),
                 onPressed: _measureVisible,
                 icon: const Icon(Icons.speed, size: 18),
                 label: Text(
                   '测速（${widget.appState?.nodes.length ?? nodes.length}）',
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: _entryCard(
+                  context,
+                  icon: Icons.link,
+                  title: '新建链式组合',
+                  subtitle: '出口到落地逐跳串联',
+                  onTap: widget.appState == null
+                      ? null
+                      : () => Navigator.push(
+                          context,
+                          MaterialPageRoute<void>(
+                            builder: (_) =>
+                                ChainEditorPage(appState: widget.appState!),
+                          ),
+                        ),
+                ),
+              ),
+              const SizedBox(width: HopLayout.cardGap),
+              Expanded(
+                child: _entryCard(
+                  context,
+                  icon: Icons.add_location_alt_outlined,
+                  title: '添加落地节点',
+                  subtitle: '手动添加 SOCKS5 落地（账号密码认证）',
+                  onTap: widget.appState == null ? null : _addLandingNode,
                 ),
               ),
             ],
@@ -383,7 +419,9 @@ class _ServersPageState extends State<ServersPage> {
             children: [
               for (final group in _groups)
                 ChoiceChip(
-                  label: Text(group),
+                  label: Text(
+                    '$group（${group == '全部' ? _allNodes.length : _allNodes.where((n) => n.group == group).length}）',
+                  ),
                   selected: _group == group,
                   onSelected: (_) => setState(() => _group = group),
                 ),
@@ -421,6 +459,88 @@ class _ServersPageState extends State<ServersPage> {
     );
   }
 
+  String _flagText(String region) {
+    final r = region.trim();
+    if (r.isEmpty || r == '未知') return '?';
+    // 地区代码（HK/US）原样大写；中文地区名取首字。
+    return r.length <= 2 ? r.toUpperCase() : r.substring(0, 1);
+  }
+
+  Widget _entryCard(
+    BuildContext context, {
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback? onTap,
+  }) {
+    return Material(
+      color: HopColors.surface,
+      borderRadius: BorderRadius.circular(HopLayout.radiusNodeCard),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(HopLayout.radiusNodeCard),
+        hoverColor: HopColors.surface2,
+        onTap: onTap,
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(HopLayout.radiusNodeCard),
+            border: Border.all(color: HopColors.divider),
+          ),
+          padding: const EdgeInsets.all(HopLayout.cardPadding),
+          child: Row(
+            children: [
+              Container(
+                width: HopLayout.flagBlock,
+                height: HopLayout.flagBlock,
+                decoration: BoxDecoration(
+                  color: HopColors.accent.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(HopLayout.flagRadius),
+                ),
+                child: Icon(icon, color: HopColors.accent, size: 20),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: Theme.of(context).textTheme.bodyLarge),
+                    Text(
+                      subtitle,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.chevron_right, size: 18),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 添加落地节点：新建 SOCKS5 自定义节点直接进编辑表单，
+  /// 保存落库（账号密码认证，不用 IP 白名单口径）。
+  Future<void> _addLandingNode() async {
+    final appState = widget.appState;
+    if (appState == null) return;
+    final node = NodeProfile(
+      id: 'custom-${DateTime.now().millisecondsSinceEpoch}',
+      type: NodeType.socks,
+      name: '落地节点',
+      address: '',
+      port: 1080,
+      groupId: customGroupId,
+    );
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            NodeDetailPage(node: node, appState: appState, startEditing: true),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
   Widget _nodeCard(BuildContext context, DemoNode node) {
     final selected = node.id == _selectedId;
     return GestureDetector(
@@ -443,19 +563,26 @@ class _ServersPageState extends State<ServersPage> {
             padding: const EdgeInsets.all(HopLayout.cardPadding),
             child: Row(
               children: [
-                // 国旗块 38 圆角 12；演示数据无地区信息，用地球图标占位，
-                // 真实国旗待数据口径与截图确认。
+                // 国旗块 38 圆角 12：显示地区代码（真实节点 regionCode，
+                // 演示节点地区名首字）；无地区信息明示未知，不编造国旗。
                 Container(
                   width: HopLayout.flagBlock,
                   height: HopLayout.flagBlock,
+                  alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    color: HopColors.surface3,
+                    color: selected
+                        ? HopColors.accent.withValues(alpha: 0.22)
+                        : HopColors.surface3,
                     borderRadius: BorderRadius.circular(HopLayout.flagRadius),
                   ),
-                  child: const Icon(
-                    Icons.public,
-                    size: 20,
-                    color: HopColors.textSecondary,
+                  child: Text(
+                    _flagText(node.region),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: selected
+                          ? HopColors.accent
+                          : HopColors.textSecondary,
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -485,6 +612,15 @@ class _ServersPageState extends State<ServersPage> {
                   ),
                 ),
                 LatencyLabel(ms: node.demoLatencyMs),
+                if (selected)
+                  const Padding(
+                    padding: EdgeInsets.only(left: 6),
+                    child: Icon(
+                      Icons.check_circle,
+                      size: 20,
+                      color: HopColors.accent,
+                    ),
+                  ),
                 IconButton(
                   tooltip: '节点详情',
                   icon: const Icon(Icons.info_outline, size: 18),

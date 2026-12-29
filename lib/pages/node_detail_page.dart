@@ -16,6 +16,7 @@ class NodeDetailPage extends StatefulWidget {
     this.appState,
     this.isDemo = false,
     this.latencyMs,
+    this.startEditing = false,
   });
 
   final NodeProfile node;
@@ -24,6 +25,9 @@ class NodeDetailPage extends StatefulWidget {
 
   /// 列表延迟实测（到节点服务器），null 显示未知。
   final int? latencyMs;
+
+  /// 新建节点直接进编辑表单（添加落地节点入口）。
+  final bool startEditing;
 
   @override
   State<NodeDetailPage> createState() => _NodeDetailPageState();
@@ -39,7 +43,7 @@ class _NodeDetailPageState extends State<NodeDetailPage> {
   late final _region = TextEditingController(text: widget.node.regionCode);
   late TransportType _transport = widget.node.transportType;
   late TlsSecurity _tls = widget.node.tlsSecurityType;
-  bool _editing = false;
+  late bool _editing = widget.startEditing;
 
   @override
   void dispose() {

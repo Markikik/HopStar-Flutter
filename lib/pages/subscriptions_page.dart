@@ -284,69 +284,150 @@ class SubscriptionsPage extends StatelessWidget {
                           final sub = subs[index];
                           final used =
                               (sub.uploadBytes ?? 0) + (sub.downloadBytes ?? 0);
+                          final total = sub.totalBytes;
+                          final ratio = (total == null || total <= 0)
+                              ? null
+                              : (used / total).clamp(0.0, 1.0);
+                          final nodeCount = appState.nodes
+                              .where((n) => n.groupId == sub.id)
+                              .length;
                           return Card(
                             child: Padding(
                               padding: const EdgeInsets.all(
                                 HopLayout.cardPadding,
                               ),
-                              child: Row(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          sub.name,
+                                  Row(
+                                    children: [
+                                      // 首字块：订阅名首字，层级标识。
+                                      Container(
+                                        width: HopLayout.flagBlock,
+                                        height: HopLayout.flagBlock,
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(
+                                          color: HopColors.accent.withValues(
+                                            alpha: sub.enabled ? 0.18 : 0.08,
+                                          ),
+                                          borderRadius: BorderRadius.circular(
+                                            HopLayout.flagRadius,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          sub.name.isEmpty
+                                              ? '?'
+                                              : sub.name.substring(0, 1),
                                           style: Theme.of(context)
                                               .textTheme
-                                              .bodyLarge,
+                                              .bodyLarge
+                                              ?.copyWith(
+                                                color: HopColors.accent,
+                                                fontWeight: FontWeight.w800,
+                                              ),
                                         ),
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          '节点 ${appState.nodes.where((n) => n.groupId == sub.id).length} 个'
-                                          ' · 用量 ${_bytes(used)} / ${_bytes(sub.totalBytes)}'
-                                          ' · 到期 ${sub.expireAt == null ? '未知' : sub.expireAt!.toLocal().toString().split(' ').first}'
-                                          ' · 定时 ${sub.updateIntervalHours == 0 ? '关' : '${sub.updateIntervalHours} 小时'}',
+                                      ),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              sub.name,
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .bodyLarge,
+                                            ),
+                                            Text(
+                                              '节点 $nodeCount 个 · '
+                                              '到期 ${sub.expireAt == null ? '未知' : sub.expireAt!.toLocal().toString().split(' ').first} · '
+                                              '定时 ${sub.updateIntervalHours == 0 ? '关' : '${sub.updateIntervalHours} 小时'}',
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .bodySmall,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      Switch(
+                                        value: sub.enabled,
+                                        onChanged: (v) =>
+                                            appState.updateSubscription(
+                                              sub.copyWith(enabled: v),
+                                            ),
+                                      ),
+                                      IconButton(
+                                        tooltip: '删除',
+                                        onPressed: () {
+                                          final missing = appState
+                                              .removeSubscription(sub.id);
+                                          if (missing.isNotEmpty) {
+                                            _snack(
+                                              context,
+                                              '已删除订阅；链路成员失效：${missing.join('、')}',
+                                            );
+                                          }
+                                        },
+                                        icon: const Icon(Icons.delete_outline),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          '用量 ${_bytes(used)} / ${_bytes(total)}'
+                                          '${ratio == null ? '（总量未知）' : ' · ${(ratio * 100).toStringAsFixed(1)}%'}',
                                           style: Theme.of(context)
                                               .textTheme
                                               .bodySmall,
                                         ),
-                                      ],
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 6),
+                                  // 用量进度条：总量未知时不画假进度，
+                                  // 只留轨道并在上方明示未知。
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(999),
+                                    child: LinearProgressIndicator(
+                                      value: ratio ?? 0,
+                                      minHeight: 8,
+                                      backgroundColor: HopColors.surface3,
+                                      valueColor: const AlwaysStoppedAnimation(
+                                        HopColors.accent,
+                                      ),
                                     ),
                                   ),
-                                  Switch(
-                                    value: sub.enabled,
-                                    onChanged: (v) =>
-                                        appState.updateSubscription(
-                                          sub.copyWith(enabled: v),
+                                  const SizedBox(height: 12),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: FilledButton.icon(
+                                          onPressed: sub.enabled
+                                              ? () => _refresh(context, sub)
+                                              : null,
+                                          icon: const Icon(
+                                            Icons.refresh,
+                                            size: 18,
+                                          ),
+                                          label: const Text('更新'),
                                         ),
-                                  ),
-                                  IconButton(
-                                    tooltip: '更新',
-                                    onPressed: sub.enabled
-                                        ? () => _refresh(context, sub)
-                                        : null,
-                                    icon: const Icon(Icons.refresh),
-                                  ),
-                                  IconButton(
-                                    tooltip: '编辑',
-                                    onPressed: () => _edit(context, sub),
-                                    icon: const Icon(Icons.edit_outlined),
-                                  ),
-                                  IconButton(
-                                    tooltip: '删除',
-                                    onPressed: () {
-                                      final missing = appState
-                                          .removeSubscription(sub.id);
-                                      if (missing.isNotEmpty) {
-                                        _snack(
-                                          context,
-                                          '已删除订阅；链路成员失效：${missing.join('、')}',
-                                        );
-                                      }
-                                    },
-                                    icon: const Icon(Icons.delete_outline),
+                                      ),
+                                      const SizedBox(width: HopLayout.cardGap),
+                                      Expanded(
+                                        child: OutlinedButton.icon(
+                                          onPressed: () => _edit(context, sub),
+                                          icon: const Icon(
+                                            Icons.edit_outlined,
+                                            size: 18,
+                                          ),
+                                          label: const Text('编辑'),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ],
                               ),

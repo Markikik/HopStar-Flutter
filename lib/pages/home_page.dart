@@ -12,6 +12,7 @@ import '../state/app_state.dart';
 import '../theme/hop_theme.dart';
 import '../widgets/badges.dart';
 import '../widgets/status_dot.dart';
+import 'chain_editor_page.dart';
 
 /// 首页连接开关动作（首页按钮与托盘共用同一判读）。
 /// 选中链路时按链成员连接（失效指明哪一跳）；未选链路且无
@@ -42,8 +43,9 @@ Future<void> toggleHomeConnection(
   }
 }
 
-/// 首页切片（资料包对齐清单）：连接开关与计时、当前节点/链路卡、
-/// 出口信息、协议与出口延迟、流量、链路跟踪逐跳、13 服务、IP 质量。
+/// 首页（并排审第一轮偏差回改）：品牌头、电源圆钮、当前服务器卡、
+/// 逐跳链路跟踪、模式分段、速率曲线、服务芯片、流量三卡、入口行；
+/// 桌面只改列数不改层级。出口/IP 质量经入口行打开。
 /// 连接状态来自核心编排控制器；出口与延迟测不到只显示「未知」，
 /// 不做推定展示；宽屏两列、窄屏单列。细节待同状态截图并排对。
 class HomePage extends StatefulWidget {
@@ -65,6 +67,11 @@ class _HomePageState extends State<HomePage> {
   List<ServiceResult> _services = const [];
   LatencyResult? _exitLatency;
   bool _probing = false;
+
+  // 速率曲线历史：只记核心计数采样到的真实速率（与流量三卡同源），
+  // 无采样时明示空态，不编造曲线。
+  final List<double> _upHistory = [];
+  final List<double> _downHistory = [];
 
   Future<void> _runProbes() async {
     if (_controller.routeMode == RouteMode.direct) {
@@ -115,6 +122,21 @@ class _HomePageState extends State<HomePage> {
 
   void _onControllerChanged() {
     if (!mounted) return;
+    final traffic = _controller.traffic;
+    if (_state == HopConnectionState.connected &&
+        traffic?.uplinkRateBps != null &&
+        traffic?.downlinkRateBps != null) {
+      _upHistory.add(traffic!.uplinkRateBps!);
+      _downHistory.add(traffic.downlinkRateBps!);
+      if (_upHistory.length > 60) {
+        _upHistory.removeAt(0);
+        _downHistory.removeAt(0);
+      }
+    }
+    if (_state == HopConnectionState.disconnected) {
+      _upHistory.clear();
+      _downHistory.clear();
+    }
     _clock?.cancel();
     if (_state == HopConnectionState.connected) {
       _clock = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -185,113 +207,200 @@ class _HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) {
-    final connected = _state == HopConnectionState.connected;
+    // 层级按并排审第一轮偏差清单：品牌头、电源圆钮、当前服务器卡、
+    // 逐跳链路跟踪、模式分段、速率曲线、服务芯片、流量三卡、入口行。
+    // 桌面宽屏只改列数（两列），不改层级顺序。
+    final sections = <Widget>[
+      _brandHeader(context),
+      const SizedBox(height: 20),
+      _powerSection(context),
+      const SizedBox(height: HopLayout.cardGap),
+      _currentServerCard(context),
+      const SizedBox(height: HopLayout.cardGap),
+      _chainCard(context),
+      const SizedBox(height: HopLayout.cardGap),
+      _modeCard(context),
+      const SizedBox(height: HopLayout.cardGap),
+      _rateCard(context),
+      const SizedBox(height: HopLayout.cardGap),
+      _servicesChips(context),
+      const SizedBox(height: HopLayout.cardGap),
+      _trafficThree(context),
+      const SizedBox(height: HopLayout.cardGap),
+      _entryRows(context),
+    ];
     return LayoutBuilder(
       builder: (context, constraints) {
         final wide = constraints.maxWidth >= 860;
-        final left = <Widget>[
-          _connectionCard(context, connected),
-          const SizedBox(height: HopLayout.cardGap),
-          _modeCard(context),
-          const SizedBox(height: HopLayout.cardGap),
-          _exitCard(context),
-          const SizedBox(height: HopLayout.cardGap),
-          _trafficCard(context),
-        ];
-        final right = <Widget>[
-          _chainCard(context),
-          const SizedBox(height: HopLayout.cardGap),
-          _servicesCard(context),
-          const SizedBox(height: HopLayout.cardGap),
-          _ipQualityCard(context),
-        ];
+        if (!wide) {
+          return ListView(
+            padding: const EdgeInsets.all(HopLayout.pagePadding),
+            children: sections,
+          );
+        }
+        // 两列：左列品牌头到模式分段，右列速率曲线到入口行，
+        // 阅读顺序与单列一致，只改列数。
+        final split = 9; // sections 中 _modeCard 之后切分
         return ListView(
           padding: const EdgeInsets.all(HopLayout.pagePadding),
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('首页', style: Theme.of(context).textTheme.headlineMedium),
-                const SizedBox(width: 12),
-                const Chip(label: Text('演示数据')),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: sections.sublist(0, split),
+                  ),
+                ),
+                const SizedBox(width: HopLayout.cardGap),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: sections.sublist(split + 1),
+                  ),
+                ),
               ],
             ),
-            const SizedBox(height: 20),
-            if (wide)
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: left,
-                    ),
-                  ),
-                  const SizedBox(width: HopLayout.cardGap),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: right,
-                    ),
-                  ),
-                ],
-              )
-            else
-              Column(
-                children: [
-                  ...left,
-                  const SizedBox(height: HopLayout.cardGap),
-                  ...right,
-                ],
-              ),
           ],
         );
       },
     );
   }
 
-  Widget _connectionCard(BuildContext context, bool connected) {
+  Widget _brandHeader(BuildContext context) {
+    final hasReal = (widget.appState?.nodes.isNotEmpty ?? false);
+    return Row(
+      children: [
+        Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: HopColors.accent.withValues(alpha: 0.16),
+            borderRadius: BorderRadius.circular(HopLayout.radiusIconBlock),
+          ),
+          child: const Icon(
+            Icons.shield_outlined,
+            color: HopColors.accent,
+            size: 26,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'HopStar',
+                style: Theme.of(context).textTheme.headlineMedium,
+              ),
+              Text(
+                '${_state.label} · ${_controller.routeMode.label} · '
+                '${_controller.proxyMode.label}',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+            ],
+          ),
+        ),
+        if (!hasReal) const Chip(label: Text('演示数据')),
+      ],
+    );
+  }
+
+  Widget _powerSection(BuildContext context) {
+    final connected = _state == HopConnectionState.connected;
+    final color = _state.color;
+    return Column(
+      children: [
+        Semantics(
+          button: true,
+          label: switch (_state) {
+            HopConnectionState.disconnected => '连接',
+            HopConnectionState.connecting => '取消连接',
+            HopConnectionState.connected => '断开',
+            HopConnectionState.broken => '重试连接',
+          },
+          child: Material(
+            color: color.withValues(alpha: connected ? 0.22 : 0.12),
+            shape: CircleBorder(side: BorderSide(color: color, width: 2)),
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: () =>
+                  toggleHomeConnection(_controller, appState: widget.appState),
+              child: SizedBox(
+                width: 132,
+                height: 132,
+                child: Icon(Icons.power_settings_new, size: 56, color: color),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          connected ? '已连接 $_elapsedText' : _state.label,
+          style: Theme.of(context).textTheme.bodyLarge,
+        ),
+        Text(switch (_state) {
+          HopConnectionState.disconnected => '点电源按钮连接',
+          HopConnectionState.connecting => '正在连接，点电源按钮取消',
+          HopConnectionState.connected => '点电源按钮断开',
+          HopConnectionState.broken => '链路已断，点电源按钮重试连接',
+        }, style: Theme.of(context).textTheme.bodySmall),
+        if (_controller.error != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            _controller.error!,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: HopColors.red),
+          ),
+        ],
+        if (_controller.startupNotice != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            _controller.startupNotice!,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: HopColors.amber),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _currentServerCard(BuildContext context) {
+    final appState = widget.appState;
+    final chain = appState?.selectedChain;
+    final byId = {for (final n in appState?.nodes ?? const []) n.id: n};
+    final members = chain == null
+        ? const []
+        : [for (final id in chain.memberIds) byId[id]];
+    final name =
+        _controller.plan?.displayName ??
+        chain?.name ??
+        '尚未选择服务器（演示数据，导入真实节点后可连接）';
     return GlassCard(
       child: Row(
         children: [
-          StatusDot(state: _state, size: 18),
-          const SizedBox(width: 14),
+          StatusDot(state: _state, size: 14),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  connected ? '已连接 $_elapsedText' : _state.label,
-                  style: Theme.of(context).textTheme.bodyLarge,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  connected
-                      ? '当前链路：${_controller.plan?.displayName ?? '未知'}'
-                      : '尚未连接（当前为演示数据，导入真实节点后可连接）',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                if (_controller.error != null) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    _controller.error!,
-                    style: Theme.of(context).textTheme.bodySmall
-                        ?.copyWith(color: HopColors.red),
-                  ),
-                ],
-                if (_controller.startupNotice != null) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    _controller.startupNotice!,
-                    style: Theme.of(context).textTheme.bodySmall
-                        ?.copyWith(color: HopColors.amber),
-                  ),
-                ],
-                const SizedBox(height: 8),
+                Text('当前服务器', style: Theme.of(context).textTheme.bodySmall),
+                const SizedBox(height: 2),
+                Text(name, style: Theme.of(context).textTheme.bodyLarge),
+                const SizedBox(height: 6),
                 Wrap(
                   spacing: HopLayout.tagGap,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    const ProtocolBadge(protocol: 'VLESS'),
+                    if (members.isEmpty)
+                      const ProtocolBadge(protocol: 'VLESS')
+                    else
+                      for (final m in members)
+                        ProtocolBadge(protocol: m?.type.label ?? '成员失效'),
                     LatencyLabel(ms: _exitLatency?.ms),
                     Text(
                       _controller.routeMode == RouteMode.direct
@@ -303,16 +412,6 @@ class _HomePageState extends State<HomePage> {
                 ),
               ],
             ),
-          ),
-          FilledButton(
-            onPressed: () =>
-                toggleHomeConnection(_controller, appState: widget.appState),
-            child: Text(switch (_state) {
-              HopConnectionState.disconnected => '连接',
-              HopConnectionState.connecting => '取消',
-              HopConnectionState.connected => '断开',
-              HopConnectionState.broken => '重试连接',
-            }),
           ),
         ],
       ),
@@ -399,11 +498,62 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _trafficCard(BuildContext context) {
-    // 与 13 服务归因同一计数源（核心出站统计差分）；
-    // 测不到显示未知，不推定。
+  Widget _rateCard(BuildContext context) {
     final traffic = _controller.traffic;
-    final rows = [
+    String rate(double? v) => v == null ? '未知' : formatRate(v);
+    return GlassCard(
+      radius: HopLayout.radiusStatCard,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '实时速率',
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+              ),
+              Text(
+                '上行 ${rate(traffic?.uplinkRateBps)}',
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: HopColors.blue),
+              ),
+              const SizedBox(width: 12),
+              Text(
+                '下行 ${rate(traffic?.downlinkRateBps)}',
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: HopColors.accent),
+              ),
+            ],
+          ),
+          const SizedBox(height: HopLayout.groupTitleBottom),
+          SizedBox(
+            height: 96,
+            child: _upHistory.length < 2
+                ? Center(
+                    child: Text(
+                      '暂无速率数据（连接后由核心出站计数每秒采样）',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  )
+                : CustomPaint(
+                    size: Size.infinite,
+                    painter: _RateCurvePainter(
+                      up: _upHistory,
+                      down: _downHistory,
+                    ),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _trafficThree(BuildContext context) {
+    // 流量三卡与速率曲线、13 服务归因同一计数源；测不到未知。
+    final traffic = _controller.traffic;
+    final cards = [
       (
         '实时上行',
         traffic?.uplinkRateBps == null
@@ -423,26 +573,31 @@ class _HomePageState extends State<HomePage> {
             : formatBytes(traffic!.sessionTotalBytes!),
       ),
     ];
-    return GlassCard(
-      radius: HopLayout.radiusStatCard,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('流量', style: Theme.of(context).textTheme.labelLarge),
-          const SizedBox(height: HopLayout.groupTitleBottom),
-          for (final (label, value) in rows)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 3),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    return Row(
+      children: [
+        for (var i = 0; i < cards.length; i++) ...[
+          if (i > 0) const SizedBox(width: HopLayout.cardGap),
+          Expanded(
+            child: GlassCard(
+              radius: HopLayout.radiusStatCard,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(label, style: Theme.of(context).textTheme.bodySmall),
-                  Text(value, style: Theme.of(context).textTheme.bodyMedium),
+                  Text(
+                    cards[i].$1,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    cards[i].$2,
+                    style: Theme.of(context).textTheme.bodyLarge,
+                  ),
                 ],
               ),
             ),
+          ),
         ],
-      ),
+      ],
     );
   }
 
@@ -487,7 +642,7 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _servicesCard(BuildContext context) {
+  Widget _servicesChips(BuildContext context) {
     return GlassCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -507,38 +662,116 @@ class _HomePageState extends State<HomePage> {
             ],
           ),
           const SizedBox(height: HopLayout.groupTitleBottom),
-          for (final check in serviceChecks)
-            Builder(
-              builder: (context) {
-                ServiceResult? r;
-                for (final e in _services) {
-                  if (e.name == check.name) r = e;
-                }
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 2),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        check.name,
-                        style: Theme.of(context).textTheme.bodySmall,
+          Wrap(
+            spacing: HopLayout.tagGap,
+            runSpacing: HopLayout.tagGap,
+            children: [
+              for (final check in serviceChecks)
+                Builder(
+                  builder: (context) {
+                    ServiceResult? r;
+                    for (final e in _services) {
+                      if (e.name == check.name) r = e;
+                    }
+                    final (dot, suffix) = check.directOnly
+                        ? (HopColors.textMuted, '只直连或未知')
+                        : r == null
+                        ? (HopColors.textMuted, '未测')
+                        : r.reachable == true
+                        ? (
+                            HopColors.accent,
+                            '${r.ms} ms${r.exitAttributed ? '' : ' · 出口未知'}',
+                          )
+                        : (HopColors.red, '未知');
+                    return Chip(
+                      avatar: Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: dot,
+                          shape: BoxShape.circle,
+                        ),
                       ),
-                      Text(
-                        check.directOnly
-                            ? '只直连或未知'
-                            : r == null
-                            ? '未测'
-                            : r.reachable == true
-                            ? '${r.ms} ms${r.exitAttributed ? '' : ' · 出口未知'}'
-                            : '未知',
-                        style: Theme.of(context).textTheme.bodyMedium,
-                      ),
-                    ],
-                  ),
-                );
-              },
-            ),
+                      label: Text('${check.name} · $suffix'),
+                    );
+                  },
+                ),
+            ],
+          ),
         ],
+      ),
+    );
+  }
+
+  Widget _entryRows(BuildContext context) {
+    final appState = widget.appState;
+    final rows = <(IconData, String, String, VoidCallback?)>[
+      (
+        Icons.public,
+        '真实出口与 IP 质量',
+        '出口 IP、12 源质量详情（实测，未测未知）',
+        () => _showExitSheet(context),
+      ),
+      (
+        Icons.radar_outlined,
+        '出口探测',
+        '出口延迟、13 服务、IP 质量串行实测',
+        _probing ? null : _runProbes,
+      ),
+      (
+        Icons.link,
+        '链式组合',
+        appState?.selectedChain == null
+            ? '尚未选择链路'
+            : '当前：${appState!.selectedChain!.name}',
+        appState == null
+            ? null
+            : () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => ChainEditorPage(appState: appState),
+                ),
+              ),
+      ),
+    ];
+    return GlassCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        children: [
+          for (var i = 0; i < rows.length; i++) ...[
+            if (i > 0) const Divider(height: 1),
+            Material(
+              type: MaterialType.transparency,
+              child: ListTile(
+                leading: Icon(rows[i].$1, color: HopColors.accent),
+                title: Text(rows[i].$2),
+                subtitle: Text(rows[i].$3),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: rows[i].$4,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  void _showExitSheet(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (context) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.75,
+        builder: (context, scroll) => ListView(
+          controller: scroll,
+          padding: const EdgeInsets.all(HopLayout.pagePadding),
+          children: [
+            _exitCard(context),
+            const SizedBox(height: HopLayout.cardGap),
+            _ipQualityCard(context),
+          ],
+        ),
       ),
     );
   }
@@ -593,4 +826,44 @@ class _HomePageState extends State<HomePage> {
       ),
     );
   }
+}
+
+/// 速率曲线：上行蓝、下行绿，只画真实采样点。
+class _RateCurvePainter extends CustomPainter {
+  const _RateCurvePainter({required this.up, required this.down});
+
+  final List<double> up;
+  final List<double> down;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final maxValue = [...up, ...down].fold<double>(1, (a, b) => b > a ? b : a);
+    void line(List<double> values, Color color) {
+      if (values.length < 2) return;
+      final path = Path();
+      for (var i = 0; i < values.length; i++) {
+        final x = size.width * i / (values.length - 1);
+        final y = size.height - (values[i] / maxValue) * (size.height - 8) - 4;
+        if (i == 0) {
+          path.moveTo(x, y);
+        } else {
+          path.lineTo(x, y);
+        }
+      }
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2,
+      );
+    }
+
+    line(down, HopColors.accent);
+    line(up, HopColors.blue);
+  }
+
+  @override
+  bool shouldRepaint(_RateCurvePainter old) =>
+      old.up.length != up.length || old.down.length != down.length;
 }

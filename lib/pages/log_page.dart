@@ -5,8 +5,8 @@ import 'package:flutter/material.dart';
 import '../state/app_state.dart';
 import '../theme/hop_theme.dart';
 
-/// 日志查看页：脱敏展示（凭据/订阅参数/UUID 抹掉），
-/// 导出到用户填写的明确文件夹。细节待同状态截图并排对。
+/// 日志查看页（Logcat）：脱敏展示，绿色导出大按钮为主视觉，
+/// 导出路径折叠不占主视觉。
 class LogPage extends StatefulWidget {
   const LogPage({super.key, required this.appState, required this.dataDir});
 
@@ -66,7 +66,7 @@ class _LogPageState extends State<LogPage> {
         .reversed
         .toList();
     return Scaffold(
-      appBar: AppBar(title: const Text('日志')),
+      appBar: AppBar(title: const Text('Logcat')),
       body: Padding(
         padding: const EdgeInsets.all(HopLayout.pagePadding),
         child: Column(
@@ -86,20 +86,36 @@ class _LogPageState extends State<LogPage> {
               onChanged: (v) => setState(() => _query = v.trim()),
             ),
             const SizedBox(height: 12),
-            Row(
+            // 绿色导出大按钮为主视觉；导出路径收进折叠区，
+            // 不占主视觉（并排审第一轮偏差回改）。
+            SizedBox(
+              width: double.infinity,
+              height: 52,
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: HopColors.accent,
+                  foregroundColor: HopColors.onAccent,
+                ),
+                onPressed: _export,
+                icon: const Icon(Icons.download_outlined, size: 20),
+                label: const Text('导出脱敏日志'),
+              ),
+            ),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: const Text('导出文件夹'),
+              subtitle: Text(
+                _folder.text,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
               children: [
-                Expanded(
-                  child: TextField(
-                    controller: _folder,
-                    decoration: const InputDecoration(labelText: '导出到文件夹'),
-                  ),
+                TextField(
+                  controller: _folder,
+                  decoration: const InputDecoration(labelText: '导出到文件夹'),
+                  onChanged: (_) => setState(() {}),
                 ),
-                const SizedBox(width: 8),
-                FilledButton.icon(
-                  onPressed: _export,
-                  icon: const Icon(Icons.download_outlined, size: 18),
-                  label: const Text('导出'),
-                ),
+                const SizedBox(height: 8),
               ],
             ),
             const SizedBox(height: 12),

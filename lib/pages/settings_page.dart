@@ -12,8 +12,8 @@ import '../state/app_state.dart';
 import 'log_page.dart';
 import '../theme/hop_theme.dart';
 
-/// 设置页二级分类（资料包口径）：外观/规则模式/防泄露/探测/核心/
-/// 日志/备份恢复/关于更新。逐项真实入口：能真实做的做真实
+/// 设置页按 Android 6 分类重组：外观与主题/规则与核心/防泄露与探测/
+/// 日志与备份/系统与自启/关于与更新，Windows 特有项归入对应分类。逐项真实入口：能真实做的做真实
 /// （开关接配置生成、本地端口探测、日志脱敏导出到数据目录、
 /// 备份导出恢复、GitHub 更新检查），依赖真机或未定的明示未接入，
 /// 不留假开关。二级分类细节待同状态截图并排对。
@@ -279,7 +279,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) {
     final appState = widget.appState;
     final installed = installedCoreNames(widget.coresDir);
-    final categories = <(String, String, Widget)>[
+    final sections = <(String, String, Widget)>[
       (
         '外观',
         '',
@@ -481,8 +481,7 @@ class _SettingsPageState extends State<SettingsPage> {
               children: [
                 const Expanded(child: Text('开机自启（登录后自动启动）')),
                 Switch(
-                  value:
-                      _autoStartState?.status == AutoStartStatus.enabled,
+                  value: _autoStartState?.status == AutoStartStatus.enabled,
                   onChanged: _toggleAutoStart,
                 ),
               ],
@@ -490,10 +489,10 @@ class _SettingsPageState extends State<SettingsPage> {
             Text(
               _autoStartState?.status == AutoStartStatus.stalePath
                   ? '登记路径与当前程序不一致：'
-                      '${_autoStartState?.registeredPath}。'
-                      '打开开关将改指当前程序位置。'
+                        '${_autoStartState?.registeredPath}。'
+                        '打开开关将改指当前程序位置。'
                   : '状态读自注册表 Run 键实际值，与系统一致；'
-                      '关闭即删除登记。',
+                        '关闭即删除登记。',
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],
@@ -531,6 +530,17 @@ class _SettingsPageState extends State<SettingsPage> {
         ]),
       ),
     ];
+    // 设置按 Android 6 分类重组（并排审第一轮偏差回改）；
+    // Windows 特有项归入对应分类：核心二进制归「规则与核心」，
+    // 开机自启归「系统与自启」，不单独成类、不留假开关。
+    final categories = <(String, String, List<int>)>[
+      ('外观与主题', '深浅模式、主题色', [0]),
+      ('规则与核心', '规则模式、核心二进制', [1, 2]),
+      ('防泄露与探测', '防泄露开关、探测与本地端口', [3, 4]),
+      ('日志与备份', '日志查看导出、备份恢复', [5, 6]),
+      ('系统与自启', '开机自启、尚未接入明示', [7, 8]),
+      ('关于与更新', '版本、检查更新', [9]),
+    ];
     return ListenableBuilder(
       listenable: Listenable.merge([appState, widget.controller]),
       builder: (context, _) => ListView(
@@ -538,10 +548,11 @@ class _SettingsPageState extends State<SettingsPage> {
         children: [
           Text('设置', style: Theme.of(context).textTheme.headlineMedium),
           const SizedBox(height: 16),
-          for (final (title, _, content) in categories)
+          for (final (title, subtitle, indexes) in categories)
             Card(
               child: ListTile(
                 title: Text(title),
+                subtitle: Text(subtitle),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => Navigator.push(
                   context,
@@ -550,7 +561,22 @@ class _SettingsPageState extends State<SettingsPage> {
                       appBar: AppBar(title: Text(title)),
                       body: SingleChildScrollView(
                         padding: const EdgeInsets.all(HopLayout.pagePadding),
-                        child: content,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            for (final i in indexes) ...[
+                              Text(
+                                sections[i].$1,
+                                style: Theme.of(context).textTheme.labelLarge,
+                              ),
+                              const SizedBox(
+                                height: HopLayout.groupTitleBottom,
+                              ),
+                              sections[i].$3,
+                              const SizedBox(height: HopLayout.cardGap),
+                            ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
