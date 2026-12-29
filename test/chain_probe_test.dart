@@ -141,7 +141,9 @@ void main() {
     // 本地 HTTP 目标（假 IP 质量源）。
     final http = await HttpServer.bind('127.0.0.1', 0);
     addTearDown(() => http.close(force: true));
+    var requestCount = 0;
     http.listen((request) {
+      requestCount++;
       request.response
         ..headers.contentType = ContentType.json
         ..write(jsonEncode({'ip': '203.0.113.7', 'score': 88}))
@@ -176,37 +178,42 @@ void main() {
       }, onDone: () => upstream?.destroy());
     });
 
-    final quality = await probeIpQuality(
-      [
-        IpQualitySource(
-          name: '假源',
-          url: Uri.parse('http://quality.example.test/ip'),
-          jsonField: 'ip',
-        ),
-        IpQualitySource(
-          name: '缺字段源',
-          url: Uri.parse('http://quality.example.test/ip'),
-          jsonField: 'nope',
-        ),
-      ],
-      socksPort: socks.port,
-    );
+    final quality = await probeIpQuality([
+      IpQualitySource(
+        name: '假源',
+        url: Uri.parse('http://quality.example.test/ip'),
+        jsonField: 'ip',
+      ),
+      IpQualitySource(
+        name: '缺字段源',
+        url: Uri.parse('http://quality.example.test/ip'),
+        jsonField: 'nope',
+      ),
+    ], socksPort: socks.port);
     expect(quality[0].value, '203.0.113.7', reason: quality[0].error ?? '');
     expect(quality[1].value, isNull);
 
-    final services = await probeServices(
-      [const ServiceCheck(name: '假服务', host: 'svc.example.test')],
-      socksPort: socks.port,
-    );
+    final services = await probeServices([
+      const ServiceCheck(name: '假服务', host: 'svc.example.test'),
+    ], socksPort: socks.port);
     expect(services.single.reachable, isTrue);
     expect(services.single.ms, isNotNull);
 
-    final exit = await measureExitLatency(
-      'svc.example.test',
-      443,
+    // 出口延迟新口径：generate_204 预热 1 次丢弃 + 三次串行中位数，
+    // 共 4 次请求复用同一连接。
+    final before = requestCount;
+    final exit = await measureExitLatency204(
+      url: 'http://svc.example.test/generate_204',
+      fallbackUrl: 'http://svc.example.test/generate_204',
       socksPort: socks.port,
     );
-    expect(exit.measured, isTrue);
+    expect(exit.measured, isTrue, reason: exit.error ?? '');
+    expect(requestCount - before, 4);
+
+    // 直连模式不测出口延迟。
+    final direct = await measureExitLatency204(directMode: true);
+    expect(direct.measured, isFalse);
+    expect(direct.error, contains('未测'));
 
     // 出口不通（无 SOCKS 监听）：未知不推定、不回退直连。
     final down = await probeServices(
@@ -215,5 +222,77 @@ void main() {
       timeout: const Duration(seconds: 2),
     );
     expect(down.single.reachable, isNull);
+  });
+
+  test('清单：12 源、13 服务、Bilibili 只直连或未知', () async {
+    expect(ipQualitySources.length, 12);
+    expect(serviceChecks.length, 13);
+    expect(nativeBroadcastSources.length, 2);
+    final bili = await probeServices(
+      serviceChecks.where((c) => c.directOnly).toList(),
+      socksPort: 1,
+    );
+    expect(bili.single.reachable, isNull);
+    expect(bili.single.note, '只直连或未知');
+  });
+
+  test('DoH 竞速：快端点胜出、全失败旧缓存兜底、无缓存报错', () async {
+    Future<HttpServer> dohServer(String ip, Duration delay) async {
+      final server = await HttpServer.bind('127.0.0.1', 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((request) async {
+        await Future<void>.delayed(delay);
+        request.response
+          ..headers.contentType = ContentType.json
+          ..write(
+            jsonEncode({
+              'Answer': [
+                {'type': 1, 'data': ip},
+              ],
+            }),
+          )
+          ..close();
+      });
+      return server;
+    }
+
+    final slow = await dohServer(
+      '192.0.2.1',
+      const Duration(milliseconds: 400),
+    );
+    final fast = await dohServer('192.0.2.2', Duration.zero);
+    final cache = DohCache();
+    final ip = await resolveNodeDomain(
+      'node.example.test',
+      endpoints: [
+        'http://127.0.0.1:${slow.port}/dns-query',
+        'http://127.0.0.1:${fast.port}/dns-query',
+      ],
+      cache: cache,
+    );
+    expect(ip, '192.0.2.2');
+    expect(cache.entries['node.example.test'], '192.0.2.2');
+
+    // 全失败（端口 1 无监听）：旧缓存兜底。
+    final cached = await resolveNodeDomain(
+      'node.example.test',
+      endpoints: const ['http://127.0.0.1:1/dns-query'],
+      cache: cache,
+      timeout: const Duration(seconds: 1),
+    );
+    expect(cached, '192.0.2.2');
+
+    // 无缓存明确报错，不回退明文。
+    expect(
+      () => resolveNodeDomain(
+        'other.example.test',
+        endpoints: const ['http://127.0.0.1:1/dns-query'],
+        cache: DohCache(),
+        timeout: const Duration(seconds: 1),
+      ),
+      throwsA(isA<SocketException>()),
+    );
+    // IP 字面量直通。
+    expect(await resolveNodeDomain('203.0.113.9'), '203.0.113.9');
   });
 }

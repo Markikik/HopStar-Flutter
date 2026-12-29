@@ -23,7 +23,15 @@ void main() {
 
     await tester.tap(find.text('设置').first);
     await tester.pump();
+    // 设置二级分类：点分类进二级页看真实内容。
+    expect(find.text('外观'), findsOneWidget);
+    await tester.tap(find.text('外观'));
+    await tester.pumpAndSettle();
     expect(find.text('主题色（只换强调色系）'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('核心二进制'));
+    await tester.pumpAndSettle();
     expect(find.text('下载并校验核心'), findsOneWidget);
   });
 
@@ -91,6 +99,8 @@ void main() {
     );
     await tester.tap(find.text('设置').first);
     await tester.pump();
+    await tester.tap(find.text('外观'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('浅色'));
     await tester.pump();
     final materialApp = tester.widget<MaterialApp>(find.byType(MaterialApp));

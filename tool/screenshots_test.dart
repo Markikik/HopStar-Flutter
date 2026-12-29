@@ -116,7 +116,7 @@ void main() {
     );
   }
 
-  testWidgets('首页三状态与服务器页、筛选状态', (tester) async {
+  testWidgets('每页本机渲染：首页三状态、服务器、筛选、订阅、设置与二级页、日志、节点详情', (tester) async {
     await shoot(
       tester,
       '首页-未连接',
@@ -141,8 +141,6 @@ void main() {
       _FakeController(HopConnectionState.disconnected),
       act: (t) async => t.tap(find.text('服务器').first),
     );
-    // 筛选面板尚未做（待同状态截图口径）：现为分组筛选 + 搜索，
-    // 本图为选中「演示分组甲」后的筛选状态，不冒充筛选面板已完成。
     await shoot(
       tester,
       '服务器页-分组筛选状态',
@@ -151,6 +149,75 @@ void main() {
         await t.tap(find.text('服务器').first);
         await t.pump(const Duration(milliseconds: 200));
         await t.tap(find.text('演示分组甲').first);
+      },
+    );
+    await shoot(
+      tester,
+      '服务器页-筛选面板',
+      _FakeController(HopConnectionState.disconnected),
+      act: (t) async {
+        await t.tap(find.text('服务器').first);
+        await t.pump(const Duration(milliseconds: 200));
+        await t.tap(find.text('筛选'));
+        await t.pumpAndSettle();
+      },
+    );
+    await shoot(
+      tester,
+      '节点详情页',
+      _FakeController(HopConnectionState.disconnected),
+      act: (t) async {
+        await t.tap(find.text('服务器').first);
+        await t.pump(const Duration(milliseconds: 200));
+        await t.tap(find.byTooltip('节点详情').first);
+        await t.pumpAndSettle();
+      },
+    );
+    await shoot(
+      tester,
+      '链路编辑页',
+      _FakeController(HopConnectionState.disconnected),
+      act: (t) async {
+        await t.tap(find.text('服务器').first);
+        await t.pump(const Duration(milliseconds: 200));
+        await t.tap(find.text('链式组合'));
+        await t.pumpAndSettle();
+      },
+    );
+    await shoot(
+      tester,
+      '订阅页',
+      _FakeController(HopConnectionState.disconnected),
+      act: (t) async => t.tap(find.text('订阅').first),
+    );
+    await shoot(
+      tester,
+      '设置页',
+      _FakeController(HopConnectionState.disconnected),
+      act: (t) async => t.tap(find.text('设置').first),
+    );
+    await shoot(
+      tester,
+      '设置-探测二级页',
+      _FakeController(HopConnectionState.disconnected),
+      act: (t) async {
+        await t.tap(find.text('设置').first);
+        await t.pump(const Duration(milliseconds: 200));
+        await t.tap(find.text('探测'));
+        await t.pumpAndSettle();
+      },
+    );
+    await shoot(
+      tester,
+      '日志查看页',
+      _FakeController(HopConnectionState.disconnected),
+      act: (t) async {
+        await t.tap(find.text('设置').first);
+        await t.pump(const Duration(milliseconds: 200));
+        await t.tap(find.text('日志'));
+        await t.pumpAndSettle();
+        await t.tap(find.text('查看日志'));
+        await t.pumpAndSettle();
       },
     );
   });

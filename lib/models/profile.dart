@@ -151,18 +151,30 @@ class NodeProfile {
 
   bool get isSocksLanding => type == NodeType.socks;
 
-  NodeProfile copyWith({String? id, String? name, String? groupId}) {
+  NodeProfile copyWith({
+    String? id,
+    String? name,
+    String? groupId,
+    String? address,
+    int? port,
+    String? credential,
+    TransportType? transportType,
+    TlsSecurity? tlsSecurityType,
+    String? sni,
+    String? username,
+    String? regionCode,
+  }) {
     return NodeProfile(
       id: id ?? this.id,
       type: type,
       name: name ?? this.name,
-      address: address,
-      port: port,
-      credential: credential,
-      transportType: transportType,
-      tlsSecurityType: tlsSecurityType,
-      sni: sni,
-      username: username,
+      address: address ?? this.address,
+      port: port ?? this.port,
+      credential: credential ?? this.credential,
+      transportType: transportType ?? this.transportType,
+      tlsSecurityType: tlsSecurityType ?? this.tlsSecurityType,
+      sni: sni ?? this.sni,
+      username: username ?? this.username,
       uuid: uuid,
       method: method,
       flow: flow,
@@ -174,7 +186,7 @@ class NodeProfile {
       publicKey: publicKey,
       shortId: shortId,
       allowInsecure: allowInsecure,
-      regionCode: regionCode,
+      regionCode: regionCode ?? this.regionCode,
       groupId: groupId ?? this.groupId,
       rawFields: rawFields,
     );

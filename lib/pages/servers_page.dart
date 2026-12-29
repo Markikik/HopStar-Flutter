@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../import/share_link.dart';
 import '../models/demo_data.dart';
+import '../models/profile.dart';
+import 'node_detail_page.dart';
 import '../probe/probe.dart';
 import '../state/app_state.dart';
 import 'chain_editor_page.dart';
@@ -10,7 +14,7 @@ import '../widgets/badges.dart';
 /// 服务器页切片（资料包对齐清单）：分组、搜索、筛选面板（协议/地区
 /// 多选、只看可用/隐藏不可达、排序）、节点两列网格、协议徽标、
 /// 延迟标签、选中态、右键菜单、测速按钮显示数量。
-/// 多选导出/节点编辑等待数据层接入，不放假入口；未接入动作明确提示。
+/// 节点详情/编辑/复制到自定义/分享链接为真实入口；演示数据只读明示。
 /// 筛选面板细节待同状态截图并排对。
 class ServersPage extends StatefulWidget {
   const ServersPage({super.key, this.searchFocusNode, this.appState});
@@ -24,8 +28,47 @@ class ServersPage extends StatefulWidget {
 
 class _ServersPageState extends State<ServersPage> {
   String _query = '';
-  String _group = demoGroups.first;
-  String? _selectedId = demoNodes.first.id;
+  String _group = '全部';
+  String? _selectedId;
+
+  bool get _hasReal => (widget.appState?.nodes.isNotEmpty ?? false);
+
+  /// 真实节点优先；无真实节点时演示数据明示，不混排。
+  List<DemoNode> get _allNodes {
+    final appState = widget.appState;
+    if (appState == null || appState.nodes.isEmpty) return demoNodes;
+    String groupLabel(String groupId) {
+      if (groupId == customGroupId) return '自定义';
+      for (final sub in appState.subscriptions) {
+        if (sub.id == groupId) return sub.name;
+      }
+      return groupId;
+    }
+
+    return [
+      for (final n in appState.nodes)
+        DemoNode(
+          id: n.id,
+          name: n.name,
+          group: groupLabel(n.groupId),
+          protocol: n.type.label,
+          demoLatencyMs: appState.nodeLatencyMs[n.id],
+          region: n.regionCode.isEmpty ? '未知' : n.regionCode,
+        ),
+    ];
+  }
+
+  List<String> get _groups => [
+    '全部',
+    ...{for (final n in _allNodes) n.group},
+  ];
+
+  NodeProfile? _realNode(String id) {
+    for (final n in widget.appState?.nodes ?? const <NodeProfile>[]) {
+      if (n.id == id) return n;
+    }
+    return null;
+  }
 
   // 筛选面板状态：协议/地区多选（空=不限）、只看可用、隐藏不可达、排序。
   final Set<String> _protocols = {};
@@ -41,8 +84,8 @@ class _ServersPageState extends State<ServersPage> {
       (_hideUnreachable ? 1 : 0);
 
   List<DemoNode> get _visible {
-    final nodes = demoNodes.where((node) {
-      final inGroup = _group == demoGroups.first || node.group == _group;
+    final nodes = _allNodes.where((node) {
+      final inGroup = _group == '全部' || node.group == _group;
       final inQuery =
           _query.isEmpty ||
           node.name.contains(_query) ||
@@ -70,8 +113,8 @@ class _ServersPageState extends State<ServersPage> {
   }
 
   Future<void> _filterPanel() async {
-    final protocols = demoNodes.map((n) => n.protocol).toSet().toList()..sort();
-    final regions = demoNodes.map((n) => n.region).toSet().toList()..sort();
+    final protocols = _allNodes.map((n) => n.protocol).toSet().toList()..sort();
+    final regions = _allNodes.map((n) => n.region).toSet().toList()..sort();
     await showDialog<void>(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -191,17 +234,51 @@ class _ServersPageState extends State<ServersPage> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text('正在测速 ${appState.nodes.length} 个节点…')),
     );
-    final results = await measureNodeLatencies(appState.nodes);
+    final results = await measureNodeLatencies(
+      appState.nodes,
+      dohCache: appState.dohCache,
+    );
+    appState.saveDohCache();
     appState.recordNodeLatencies({
       for (final e in results.entries) e.key: e.value.ms,
     });
     if (!mounted) return;
     final ok = results.values.where((r) => r.measured).length;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('测速完成：$ok/${results.length} 可达，其余不可达或未知'),
+      SnackBar(content: Text('测速完成：$ok/${results.length} 可达，其余不可达或未知')),
+    );
+  }
+
+  void _snack(String text) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+
+  Future<void> _openDetail(DemoNode node, {bool edit = false}) async {
+    final real = _realNode(node.id);
+    final profile =
+        real ??
+        NodeProfile(
+          id: node.id,
+          type: NodeType.fromLabel(
+            node.protocol == 'SOCKS5 落地' ? 'SOCKS' : node.protocol,
+          ),
+          name: node.name,
+          address: '演示地址',
+          port: 443,
+          regionCode: node.region,
+          groupId: node.group,
+        );
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => NodeDetailPage(
+          node: profile,
+          appState: widget.appState,
+          isDemo: real == null,
+          latencyMs: node.demoLatencyMs,
+        ),
       ),
     );
+    if (mounted) setState(() {});
   }
 
   void _notReady(String action) {
@@ -219,17 +296,32 @@ class _ServersPageState extends State<ServersPage> {
         Offset.zero & overlay.size,
       ),
       items: const [
+        PopupMenuItem(value: 'detail', child: Text('节点详情')),
         PopupMenuItem(value: 'copy', child: Text('复制到自定义节点')),
         PopupMenuItem(value: 'edit', child: Text('编辑节点')),
-        PopupMenuItem(value: 'export', child: Text('导出')),
+        PopupMenuItem(value: 'export', child: Text('复制分享链接')),
       ],
     );
-    if (selected != null && mounted) {
-      _notReady(switch (selected) {
-        'copy' => '复制到自定义节点',
-        'edit' => '编辑节点',
-        _ => '导出',
-      });
+    if (selected == null || !mounted) return;
+    final real = _realNode(node.id);
+    switch (selected) {
+      case 'detail':
+      case 'edit':
+        await _openDetail(node, edit: selected == 'edit');
+      case 'copy':
+        if (real == null) {
+          _notReady('复制到自定义节点（演示数据）');
+        } else {
+          widget.appState!.importCustomNodes([real]);
+          _snack('已复制到自定义节点，不随订阅更新消失');
+        }
+      case 'export':
+        if (real == null) {
+          _notReady('复制分享链接（演示数据）');
+        } else {
+          await Clipboard.setData(ClipboardData(text: exportShareLink(real)));
+          _snack('分享链接已复制');
+        }
     }
   }
 
@@ -245,7 +337,7 @@ class _ServersPageState extends State<ServersPage> {
             children: [
               Text('服务器', style: Theme.of(context).textTheme.headlineMedium),
               const SizedBox(width: 12),
-              const Chip(label: Text('演示数据')),
+              if (!_hasReal) const Chip(label: Text('演示数据')),
               const Spacer(),
               OutlinedButton.icon(
                 onPressed: widget.appState == null
@@ -289,7 +381,7 @@ class _ServersPageState extends State<ServersPage> {
           Wrap(
             spacing: HopLayout.tagGap,
             children: [
-              for (final group in demoGroups)
+              for (final group in _groups)
                 ChoiceChip(
                   label: Text(group),
                   selected: _group == group,
@@ -393,6 +485,11 @@ class _ServersPageState extends State<ServersPage> {
                   ),
                 ),
                 LatencyLabel(ms: node.demoLatencyMs),
+                IconButton(
+                  tooltip: '节点详情',
+                  icon: const Icon(Icons.info_outline, size: 18),
+                  onPressed: () => _openDetail(node),
+                ),
               ],
             ),
           ),

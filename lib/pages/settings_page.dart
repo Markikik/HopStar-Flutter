@@ -6,7 +6,9 @@ import 'package:flutter/material.dart';
 import '../config/config_generator.dart';
 import '../core/connection_controller.dart';
 import '../core/core_download.dart';
+import '../probe/probe.dart';
 import '../state/app_state.dart';
+import 'log_page.dart';
 import '../theme/hop_theme.dart';
 
 /// 设置页二级分类（资料包口径）：外观/规则模式/防泄露/探测/核心/
@@ -87,9 +89,8 @@ class _SettingsPageState extends State<SettingsPage> {
     _snack('防泄露已${value ? '开启' : '关闭'}，下次连接生效');
   }
 
-  /// 本地入站端口探测（真实 Socket 连接）。双延迟探测引擎已接
-  /// （节点服务器延迟在服务器页测速、出口路径经 SOCKS CONNECT），
-  /// 12 源/13 服务清单未核实待补，见差异清单。
+  /// 本地入站端口探测（真实 Socket 连接）。出口延迟为
+  /// generate_204 预热加三次中位数，节点延迟经五端点 DoH 竞速。
   Future<void> _probeLocalPorts() async {
     final results = <String>[];
     for (final port in [
@@ -241,27 +242,15 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
-  Widget _section(String title, List<Widget> children) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(
-            top: HopLayout.groupTitleTop,
-            bottom: HopLayout.groupTitleBottom,
-          ),
-          child: Text(title, style: Theme.of(context).textTheme.labelLarge),
+  Widget _sectionContent(List<Widget> children) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(HopLayout.cardPadding),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: children,
         ),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(HopLayout.cardPadding),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: children,
-            ),
-          ),
-        ),
-      ],
+      ),
     );
   }
 
@@ -269,177 +258,302 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) {
     final appState = widget.appState;
     final installed = installedCoreNames(widget.coresDir);
-    return ListenableBuilder(
-      listenable: Listenable.merge([appState, widget.controller]),
-      builder: (context, _) => SingleChildScrollView(
-        padding: const EdgeInsets.all(HopLayout.pagePadding),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('设置', style: Theme.of(context).textTheme.headlineMedium),
-            _section('外观', [
-              Row(
-                children: [
-                  const Expanded(child: Text('深色 / 浅色')),
-                  SegmentedButton<Brightness>(
-                    segments: const [
-                      ButtonSegment(value: Brightness.dark, label: Text('深色')),
-                      ButtonSegment(value: Brightness.light, label: Text('浅色')),
-                    ],
-                    selected: {appState.brightness},
-                    onSelectionChanged: (s) => appState.setBrightness(s.first),
-                  ),
+    final categories = <(String, String, Widget)>[
+      (
+        '外观',
+        '',
+        _sectionContent([
+          Row(
+            children: [
+              const Expanded(child: Text('深色 / 浅色')),
+              SegmentedButton<Brightness>(
+                segments: const [
+                  ButtonSegment(value: Brightness.dark, label: Text('深色')),
+                  ButtonSegment(value: Brightness.light, label: Text('浅色')),
                 ],
+                selected: {appState.brightness},
+                onSelectionChanged: (s) => appState.setBrightness(s.first),
               ),
-              const SizedBox(height: 12),
-              const Text('主题色（只换强调色系）'),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: HopLayout.tagGap,
-                children: [
-                  for (final entry in HopColors.themeAccents.entries)
-                    ChoiceChip(
-                      label: Text(entry.key),
-                      selected: appState.accentName == entry.key,
-                      avatar: CircleAvatar(backgroundColor: entry.value),
-                      onSelected: (_) => appState.setAccent(entry.key),
-                    ),
-                ],
+            ],
+          ),
+          const SizedBox(height: 12),
+          const Text('主题色（只换强调色系）'),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: HopLayout.tagGap,
+            children: [
+              for (final entry in HopColors.themeAccents.entries)
+                ChoiceChip(
+                  label: Text(entry.key),
+                  selected: appState.accentName == entry.key,
+                  avatar: CircleAvatar(backgroundColor: entry.value),
+                  onSelected: (_) => appState.setAccent(entry.key),
+                ),
+            ],
+          ),
+        ]),
+      ),
+      (
+        '规则模式',
+        '',
+        _sectionContent([
+          SegmentedButton<RouteMode>(
+            segments: [
+              for (final mode in RouteMode.values)
+                ButtonSegment(value: mode, label: Text(mode.label)),
+            ],
+            selected: {widget.controller.routeMode},
+            onSelectionChanged: (s) => widget.controller.setRouteMode(s.first),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '绕过大陆：国内直连、境外走出口；全局：全部走出口；'
+            '直连：全部直连。',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ]),
+      ),
+      (
+        '核心二进制',
+        '',
+        _sectionContent([
+          Text(
+            '固定版本：Xray v26.12.22、sing-box v1.14.10'
+            '（官方发布版，SHA-256 校验，不符拒绝安装）。',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            installed.isEmpty
+                ? '数据目录 cores 暂无核心；安装包随包核心在安装目录 cores。'
+                : '数据目录 cores 已有：${installed.join('、')}',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: _downloading ? null : _downloadCores,
+            icon: const Icon(Icons.download_outlined, size: 18),
+            label: Text(_downloading ? '下载校验中…' : '下载并校验核心'),
+          ),
+        ]),
+      ),
+      (
+        '防泄露',
+        '',
+        _sectionContent([
+          Row(
+            children: [
+              const Expanded(child: Text('防泄露拦截（STUN/QUIC/私有 IPv6）')),
+              Switch(
+                value: appState.antiLeakEnabled,
+                onChanged: _toggleAntiLeak,
               ),
-            ]),
-            _section('规则模式', [
-              SegmentedButton<RouteMode>(
-                segments: [
-                  for (final mode in RouteMode.values)
-                    ButtonSegment(value: mode, label: Text(mode.label)),
-                ],
-                selected: {widget.controller.routeMode},
-                onSelectionChanged: (s) =>
-                    widget.controller.setRouteMode(s.first),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                '绕过大陆：国内直连、境外走出口；全局：全部走出口；'
-                '直连：全部直连。',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ]),
-            _section('核心二进制', [
-              Text(
-                '固定版本：Xray v26.12.22、sing-box v1.14.10'
-                '（官方发布版，SHA-256 校验，不符拒绝安装）。',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                installed.isEmpty
-                    ? '数据目录 cores 暂无核心；安装包随包核心在安装目录 cores。'
-                    : '数据目录 cores 已有：${installed.join('、')}',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              const SizedBox(height: 12),
-              FilledButton.icon(
-                onPressed: _downloading ? null : _downloadCores,
-                icon: const Icon(Icons.download_outlined, size: 18),
-                label: Text(_downloading ? '下载校验中…' : '下载并校验核心'),
-              ),
-            ]),
-            _section('防泄露', [
-              Row(
-                children: [
-                  const Expanded(child: Text('防泄露拦截（STUN/QUIC/私有 IPv6）')),
-                  Switch(
-                    value: appState.antiLeakEnabled,
-                    onChanged: _toggleAntiLeak,
-                  ),
-                ],
-              ),
-              Text(
-                '默认开。Fake-IP、境外域名经出口加密 DNS、本地 DNS '
-                '劫持始终生效；关闭只撤 STUN/QUIC 拦截，真实出口'
-                '可能泄露，关闭须确认。',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ]),
-            _section('探测', [
-              Text(
-                '本地入站端口：SOCKS ${LocalPorts.socks}、本地 DNS '
-                '${LocalPorts.localDns}、sing-box 侧车 '
-                '${LocalPorts.singBoxSidecar}（只监听本机）。'
-                '出口延迟与节点延迟双探测排在订阅解析之后，尚未接入。',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              const SizedBox(height: 8),
-              if (_probeResult != null) Text(_probeResult!),
-              const SizedBox(height: 8),
+            ],
+          ),
+          Text(
+            '默认开。Fake-IP、境外域名经出口加密 DNS、本地 DNS '
+            '劫持始终生效；关闭只撤 STUN/QUIC 拦截，真实出口'
+            '可能泄露，关闭须确认。',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ]),
+      ),
+      (
+        '探测',
+        '',
+        _sectionContent([
+          Text(
+            '本地入站端口：SOCKS ${LocalPorts.socks}、本地 DNS '
+            '${LocalPorts.localDns}、sing-box 侧车 '
+            '${LocalPorts.singBoxSidecar}（只监听本机）。'
+            '出口延迟经本地 SOCKS 的 HTTPS 全程 generate_204：'
+            '一次预热丢弃、三次串行复用连接取中位数，'
+            '直连模式不测；节点延迟到节点服务器，域名五端点 '
+            'DoH 竞速解析。',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 12),
+          _ExitLatencyUrlField(appState: widget.appState),
+          const SizedBox(height: 8),
+          if (_probeResult != null) Text(_probeResult!),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: _probeLocalPorts,
+            icon: const Icon(Icons.radar_outlined, size: 18),
+            label: const Text('探测本地端口'),
+          ),
+        ]),
+      ),
+      (
+        '日志',
+        '',
+        _sectionContent([
+          Text(
+            '日志保留最近 500 条，查看与导出均脱敏（凭据/订阅参数/'
+            'UUID 抹掉），可导出到明确文件夹。',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
               OutlinedButton.icon(
-                onPressed: _probeLocalPorts,
-                icon: const Icon(Icons.radar_outlined, size: 18),
-                label: const Text('探测本地端口'),
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => LogPage(
+                      appState: widget.appState,
+                      dataDir: widget.dataDir,
+                    ),
+                  ),
+                ),
+                icon: const Icon(Icons.article_outlined, size: 18),
+                label: const Text('查看日志'),
               ),
-            ]),
-            _section('日志', [
-              Text(
-                '日志保留最近 500 条，导出前脱敏（凭据/订阅参数/UUID '
-                '抹掉），导出到数据目录 logs 文件夹。日志查看页待截图口径。',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              const SizedBox(height: 12),
+              const SizedBox(width: 8),
               OutlinedButton.icon(
                 onPressed: _exportLog,
                 icon: const Icon(Icons.description_outlined, size: 18),
                 label: const Text('导出脱敏日志'),
               ),
-            ]),
-            _section('备份恢复', [
-              Text(
-                '备份含订阅、节点、链路与设置；含凭据属敏感文件。'
-                '恢复整份替换，校验失败不动现状。',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  OutlinedButton.icon(
-                    onPressed: _exportBackup,
-                    icon: const Icon(Icons.backup_outlined, size: 18),
-                    label: const Text('导出备份'),
-                  ),
-                  const SizedBox(width: 8),
-                  OutlinedButton.icon(
-                    onPressed: _restoreBackup,
-                    icon: const Icon(Icons.restore_outlined, size: 18),
-                    label: const Text('恢复备份'),
-                  ),
-                ],
-              ),
-            ]),
-            _section('尚未接入（明示，不留假开关）', [
-              Text(
-                'TUN 数据面（阻断项，单独推进）、WinINet 系统代理刷新、'
-                '开机自启尚未接入；IP 质量 12 源与 13 服务探测引擎已备、'
-                '清单未核实待补。单应用代理 Windows 做不到同等能力，'
-                '列差异不做占位。',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ]),
-            _section('关于与更新', [
-              Text(
-                'HopStar Windows 版 0.1.0，Flutter 全新写，按 Android '
-                '现版 1:1 对齐中。当前状态：骨架加切片加编排原型，'
-                '未审计过 1:1、未真机验证。',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              const SizedBox(height: 12),
-              OutlinedButton.icon(
-                onPressed: _checkingUpdate ? null : _checkUpdate,
-                icon: const Icon(Icons.system_update_outlined, size: 18),
-                label: Text(_checkingUpdate ? '检查中…' : '检查更新'),
-              ),
-            ]),
-          ],
-        ),
+            ],
+          ),
+        ]),
       ),
+      (
+        '备份恢复',
+        '',
+        _sectionContent([
+          Text(
+            '备份含订阅、节点、链路与设置；含凭据属敏感文件。'
+            '恢复整份替换，校验失败不动现状。',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              OutlinedButton.icon(
+                onPressed: _exportBackup,
+                icon: const Icon(Icons.backup_outlined, size: 18),
+                label: const Text('导出备份'),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: _restoreBackup,
+                icon: const Icon(Icons.restore_outlined, size: 18),
+                label: const Text('恢复备份'),
+              ),
+            ],
+          ),
+        ]),
+      ),
+      (
+        '尚未接入（明示，不留假开关）',
+        '',
+        _sectionContent([
+          Text(
+            'TUN 数据面（阻断项，单独推进）、WinINet 系统代理刷新、'
+            '开机自启尚未接入。单应用代理 Windows 做不到同等能力，'
+            '列差异不做占位。UI 二级页细节待同状态截图并排审，'
+            '未落地前不算 UI 全部做完。',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ]),
+      ),
+      (
+        '关于与更新',
+        '',
+        _sectionContent([
+          Text(
+            'HopStar Windows 版 0.1.0，Flutter 全新写，按 Android '
+            '现版 1:1 对齐中。当前状态：骨架加切片加编排原型，'
+            '未审计过 1:1、未真机验证。',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: _checkingUpdate ? null : _checkUpdate,
+            icon: const Icon(Icons.system_update_outlined, size: 18),
+            label: Text(_checkingUpdate ? '检查中…' : '检查更新'),
+          ),
+        ]),
+      ),
+    ];
+    return ListenableBuilder(
+      listenable: Listenable.merge([appState, widget.controller]),
+      builder: (context, _) => ListView(
+        padding: const EdgeInsets.all(HopLayout.pagePadding),
+        children: [
+          Text('设置', style: Theme.of(context).textTheme.headlineMedium),
+          const SizedBox(height: 16),
+          for (final (title, _, content) in categories)
+            Card(
+              child: ListTile(
+                title: Text(title),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => Scaffold(
+                      appBar: AppBar(title: Text(title)),
+                      body: SingleChildScrollView(
+                        padding: const EdgeInsets.all(HopLayout.pagePadding),
+                        child: content,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 出口延迟端点配置：默认 gstatic generate_204，备用 google，
+/// 用户改主端点后持久化；清空恢复默认。
+class _ExitLatencyUrlField extends StatefulWidget {
+  const _ExitLatencyUrlField({required this.appState});
+  final AppState appState;
+
+  @override
+  State<_ExitLatencyUrlField> createState() => _ExitLatencyUrlFieldState();
+}
+
+class _ExitLatencyUrlFieldState extends State<_ExitLatencyUrlField> {
+  late final _ctl = TextEditingController(text: widget.appState.exitLatencyUrl);
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(
+          child: TextField(
+            controller: _ctl,
+            decoration: const InputDecoration(
+              labelText: '出口延迟端点（generate_204）',
+              helperText:
+                  '默认 $defaultExitLatencyUrl，备用 $fallbackExitLatencyUrl',
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        FilledButton(
+          onPressed: () {
+            widget.appState.setExitLatencyUrl(_ctl.text);
+            _ctl.text = widget.appState.exitLatencyUrl;
+            ScaffoldMessenger.of(context)
+                .showSnackBar(const SnackBar(content: Text('出口延迟端点已保存')));
+          },
+          child: const Text('保存'),
+        ),
+      ],
     );
   }
 }

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../models/profile.dart';
+import '../probe/probe.dart';
 import '../theme/hop_theme.dart';
 
 /// 应用级状态：主题、订阅清单、节点与链路、防泄露开关、日志，
@@ -32,6 +33,40 @@ class AppState extends ChangeNotifier {
   /// null 值表示测过但不可达；无键表示未测。只内存不落库，
   /// 过期口径待基线对照【未核实】。
   Map<String, int?> nodeLatencyMs = {};
+
+  /// 出口延迟端点（用户可配置，默认 gstatic generate_204）。
+  String exitLatencyUrl = defaultExitLatencyUrl;
+
+  /// 节点域名 DoH 旧缓存兜底（域名 → IP），持久化。
+  DohCache dohCache = DohCache();
+
+  void setExitLatencyUrl(String url) {
+    exitLatencyUrl = url.trim().isEmpty ? defaultExitLatencyUrl : url.trim();
+    addLog('出口延迟端点改为 $exitLatencyUrl');
+    notifyListeners();
+  }
+
+  void saveDohCache() => _save();
+
+  /// 节点编辑落库：同 id 替换；订阅节点编辑后保留原分组。
+  void upsertNode(NodeProfile node) {
+    final exists = nodes.any((n) => n.id == node.id);
+    nodes = exists
+        ? [
+            for (final n in nodes)
+              if (n.id == node.id) node else n,
+          ]
+        : [...nodes, node];
+    addLog('${exists ? '编辑' : '新建'}节点「${node.name}」');
+    notifyListeners();
+  }
+
+  void deleteNode(String nodeId) {
+    final removed = nodes.where((n) => n.id == nodeId).toList();
+    nodes = nodes.where((n) => n.id != nodeId).toList();
+    addLog('删除节点${removed.isEmpty ? '' : '「${removed.first.name}」'}');
+    notifyListeners();
+  }
 
   /// 防泄露开关（资料包默认开）：关则配置生成不注入 STUN/QUIC
   /// 拦截，DNS 劫持仍保留；关闭须经警告确认（设置页）。
@@ -112,9 +147,14 @@ class AppState extends ChangeNotifier {
     }
     final exists = chains.any((c) => c.id == chain.id);
     chains = exists
-        ? [for (final c in chains) if (c.id == chain.id) chain else c]
+        ? [
+            for (final c in chains)
+              if (c.id == chain.id) chain else c,
+          ]
         : [...chains, chain];
-    addLog('${exists ? '更新' : '新建'}链路「${chain.name}」${chain.memberIds.length} 跳');
+    addLog(
+      '${exists ? '更新' : '新建'}链路「${chain.name}」${chain.memberIds.length} 跳',
+    );
     notifyListeners();
   }
 
@@ -188,6 +228,7 @@ class AppState extends ChangeNotifier {
     'nodes': [for (final n in nodes) n.toJson()],
     'chains': [for (final c in chains) c.toJson()],
     'selectedChainId': selectedChainId,
+    'exitLatencyUrl': exitLatencyUrl,
   });
 
   /// 备份恢复：整份校验通过才替换，失败抛 FormatException 不动现状。
@@ -216,6 +257,8 @@ class AppState extends ChangeNotifier {
     chains = newChains;
     antiLeakEnabled = json['antiLeakEnabled'] != false;
     selectedChainId = json['selectedChainId'] as String?;
+    exitLatencyUrl =
+        (json['exitLatencyUrl'] as String?) ?? defaultExitLatencyUrl;
     brightness = json['brightness'] == 'light'
         ? Brightness.light
         : Brightness.dark;
@@ -310,6 +353,13 @@ class AppState extends ChangeNotifier {
           .toList();
       antiLeakEnabled = json['antiLeakEnabled'] != false;
       selectedChainId = json['selectedChainId'] as String?;
+      exitLatencyUrl =
+          (json['exitLatencyUrl'] as String?) ?? defaultExitLatencyUrl;
+      dohCache = DohCache(
+        ((json['dohCache'] as Map?) ?? const {}).map(
+          (k, v) => MapEntry('$k', '$v'),
+        ),
+      );
       logLines = ((json['logLines'] as List?) ?? const [])
           .map((e) => '$e')
           .toList();
@@ -333,6 +383,8 @@ class AppState extends ChangeNotifier {
           'chains': [for (final c in chains) c.toJson()],
           'antiLeakEnabled': antiLeakEnabled,
           'selectedChainId': selectedChainId,
+          'exitLatencyUrl': exitLatencyUrl,
+          'dohCache': dohCache.entries,
           'logLines': logLines,
         }),
       );

@@ -58,29 +58,40 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   Timer? _clock;
 
-  // 探测结果（实测，测不到未知）：出口延迟/IP 质量/13 服务。
-  // 12 源与 13 服务清单资料包未列【未核实】，清单注入前只明示待补，
-  // 不编造源名端点；引擎已备（lib/probe/probe.dart）。
+  // 探测结果（实测，测不到未知）：出口延迟/IP 质量 12 源/13 服务。
+  // 名单为 Lucika 注入；12 源并行一次出结果不渐进。
   List<IpQualityResult> _ipQuality = const [];
   List<ServiceResult> _services = const [];
+  LatencyResult? _exitLatency;
   bool _probing = false;
 
   Future<void> _runProbes() async {
+    if (_controller.routeMode == RouteMode.direct) {
+      // 直连模式不测出口延迟，显示未测；不回退直连探测。
+      setState(() => _exitLatency = const LatencyResult(error: '直连模式未测'));
+      _showMessage('直连模式不测出口延迟');
+      return;
+    }
     if (_state != HopConnectionState.connected) {
       _showMessage('未连接：探测走代理出口，连通后再测，不回退直连');
       return;
     }
     setState(() => _probing = true);
-    // 清单未到：空清单并行探测返回空，结果区明示待 Lucika 补清单。
-    final quality = await probeIpQuality(const []);
-    final services = await probeServices(const []);
+    final results = await Future.wait<Object>([
+      measureExitLatency204(
+        url: widget.appState?.exitLatencyUrl ?? defaultExitLatencyUrl,
+      ),
+      probeIpQuality(ipQualitySources),
+      probeServices(serviceChecks),
+    ]);
     if (!mounted) return;
+    // 一次出结果：三组结果同帧落界面，不渐进刷新。
     setState(() {
-      _ipQuality = quality;
-      _services = services;
+      _exitLatency = results[0] as LatencyResult;
+      _ipQuality = results[1] as List<IpQualityResult>;
+      _services = results[2] as List<ServiceResult>;
       _probing = false;
     });
-    _showMessage('12 源与 13 服务清单未核实，待 Lucika 补齐后实测');
   }
 
   ConnectionController get _controller => widget.controller;
@@ -206,9 +217,19 @@ class _HomePageState extends State<HomePage> {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: left)),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: left,
+                    ),
+                  ),
                   const SizedBox(width: HopLayout.cardGap),
-                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: right)),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: right,
+                    ),
+                  ),
                 ],
               )
             else
@@ -263,18 +284,26 @@ class _HomePageState extends State<HomePage> {
                   ),
                 ],
                 const SizedBox(height: 8),
-                const Row(
+                Wrap(
+                  spacing: HopLayout.tagGap,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    ProtocolBadge(protocol: 'VLESS'),
-                    SizedBox(width: HopLayout.tagGap),
-                    LatencyLabel(ms: null),
+                    const ProtocolBadge(protocol: 'VLESS'),
+                    LatencyLabel(ms: _exitLatency?.ms),
+                    Text(
+                      _controller.routeMode == RouteMode.direct
+                          ? '出口延迟未测（直连）'
+                          : '出口延迟（generate_204 中位数）',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
                   ],
                 ),
               ],
             ),
           ),
           FilledButton(
-            onPressed: () => toggleHomeConnection(_controller, appState: widget.appState),
+            onPressed: () =>
+                toggleHomeConnection(_controller, appState: widget.appState),
             child: Text(switch (_state) {
               HopConnectionState.disconnected => '连接',
               HopConnectionState.connecting => '取消',
@@ -330,8 +359,15 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _exitCard(BuildContext context) {
-    const rows = [
-      ('出口 IP', '未知'),
+    String fromSource(String name) {
+      for (final r in _ipQuality) {
+        if (r.name == name && r.value != null) return r.value!;
+      }
+      return '未知';
+    }
+
+    final rows = [
+      ('出口 IP', fromSource('ident.me')),
       ('ASN', '未知'),
       ('住宅 / 机房', '未知'),
       ('原生 / 广播', '未知'),
@@ -388,9 +424,7 @@ class _HomePageState extends State<HomePage> {
   Widget _chainCard(BuildContext context) {
     final appState = widget.appState;
     final chain = appState?.selectedChain;
-    final byId = {
-      for (final n in appState?.nodes ?? const []) n.id: n,
-    };
+    final byId = {for (final n in appState?.nodes ?? const []) n.id: n};
     final hops = chain == null
         ? const ['本机', '演示节点 01（演示）', '互联网']
         : [
@@ -403,7 +437,10 @@ class _HomePageState extends State<HomePage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(chain == null ? '链路跟踪' : '链路跟踪（${chain.name}）', style: Theme.of(context).textTheme.labelLarge),
+          Text(
+            chain == null ? '链路跟踪' : '链路跟踪（${chain.name}）',
+            style: Theme.of(context).textTheme.labelLarge,
+          ),
           const SizedBox(height: HopLayout.groupTitleBottom),
           for (var i = 0; i < hops.length; i++)
             Padding(
@@ -445,23 +482,37 @@ class _HomePageState extends State<HomePage> {
             ],
           ),
           const SizedBox(height: HopLayout.groupTitleBottom),
-          if (_services.isEmpty)
-            Text(
-              '未知。13 服务清单资料包未列【未核实】，清单补齐后经代理出口实测，测不到显示未知。',
-              style: Theme.of(context).textTheme.bodySmall,
-            )
-          else
-            for (final r in _services)
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(r.name, style: Theme.of(context).textTheme.bodySmall),
-                  Text(
-                    r.reachable == true ? '${r.ms} ms' : '未知',
-                    style: Theme.of(context).textTheme.bodyMedium,
+          for (final check in serviceChecks)
+            Builder(
+              builder: (context) {
+                ServiceResult? r;
+                for (final e in _services) {
+                  if (e.name == check.name) r = e;
+                }
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        check.name,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      Text(
+                        check.directOnly
+                            ? '只直连或未知'
+                            : r == null
+                            ? '未测'
+                            : r.reachable == true
+                            ? '${r.ms} ms'
+                            : '未知',
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                );
+              },
+            ),
         ],
       ),
     );
@@ -474,23 +525,42 @@ class _HomePageState extends State<HomePage> {
         children: [
           Text('IP 质量详情（12 源）', style: Theme.of(context).textTheme.labelLarge),
           const SizedBox(height: HopLayout.groupTitleBottom),
-          if (_ipQuality.isEmpty)
-            Text(
-              '未知。12 源清单资料包未列【未核实】，清单补齐后 12 源并行经代理出口实测，失败显示未知，不回退直连。',
-              style: Theme.of(context).textTheme.bodySmall,
-            )
-          else
-            for (final r in _ipQuality)
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(r.name, style: Theme.of(context).textTheme.bodySmall),
-                  Text(
-                    r.value ?? '未知',
-                    style: Theme.of(context).textTheme.bodyMedium,
+          Text(
+            '12 源并行一次出结果，失败未知、不回退直连；'
+            '原生/广播另经 RIPEstat 与 ARIN RDAP 核对。',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 8),
+          for (final source in ipQualitySources)
+            Builder(
+              builder: (context) {
+                IpQualityResult? r;
+                for (final e in _ipQuality) {
+                  if (e.name == source.name) r = e;
+                }
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        source.name,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      const SizedBox(width: 12),
+                      Flexible(
+                        child: Text(
+                          r == null ? '未测' : (r.value ?? '未知'),
+                          textAlign: TextAlign.right,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                );
+              },
+            ),
         ],
       ),
     );
