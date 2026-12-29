@@ -6,21 +6,38 @@ import '../config/config_generator.dart';
 import '../core/connection_controller.dart';
 import '../core/core_types.dart';
 import '../core/tun_elevation.dart';
+import '../probe/probe.dart';
+import '../state/app_state.dart';
 import '../theme/hop_theme.dart';
 import '../widgets/badges.dart';
 import '../widgets/status_dot.dart';
 
 /// 首页连接开关动作（首页按钮与托盘共用同一判读）。
-/// 当前只有演示数据：连接尝试明确报演示数据不能真实连接，
-/// 不假装连通；真实节点接入后改传选中链路成员。
-Future<void> toggleHomeConnection(ConnectionController controller) async {
+/// 选中链路时按链成员连接（失效指明哪一跳）；未选链路且无
+/// 真实节点时明确报演示数据不能真实连接，不假装连通。
+Future<void> toggleHomeConnection(
+  ConnectionController controller, {
+  AppState? appState,
+}) async {
   switch (controller.state) {
     case HopConnectionState.connected:
     case HopConnectionState.connecting:
       await controller.disconnect();
     case HopConnectionState.disconnected:
     case HopConnectionState.broken:
-      await controller.connect(const [], isDemoData: true);
+      final chain = appState?.selectedChain;
+      if (appState != null && chain != null) {
+        try {
+          final members = appState.resolveSelectedChainMembers();
+          await controller.connect(members);
+        } on FormatException catch (e) {
+          await controller.connect(const [], isDemoData: false);
+          // 上行 connect 空成员会报主出站为空；链路失效原因优先展示：
+          controller.reportError(e.message);
+        }
+      } else {
+        await controller.connect(const [], isDemoData: true);
+      }
   }
 }
 
@@ -29,9 +46,10 @@ Future<void> toggleHomeConnection(ConnectionController controller) async {
 /// 连接状态来自核心编排控制器；出口与延迟测不到只显示「未知」，
 /// 不做推定展示；宽屏两列、窄屏单列。细节待同状态截图并排对。
 class HomePage extends StatefulWidget {
-  const HomePage({super.key, required this.controller});
+  const HomePage({super.key, required this.controller, this.appState});
 
   final ConnectionController controller;
+  final AppState? appState;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -39,6 +57,31 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   Timer? _clock;
+
+  // 探测结果（实测，测不到未知）：出口延迟/IP 质量/13 服务。
+  // 12 源与 13 服务清单资料包未列【未核实】，清单注入前只明示待补，
+  // 不编造源名端点；引擎已备（lib/probe/probe.dart）。
+  List<IpQualityResult> _ipQuality = const [];
+  List<ServiceResult> _services = const [];
+  bool _probing = false;
+
+  Future<void> _runProbes() async {
+    if (_state != HopConnectionState.connected) {
+      _showMessage('未连接：探测走代理出口，连通后再测，不回退直连');
+      return;
+    }
+    setState(() => _probing = true);
+    // 清单未到：空清单并行探测返回空，结果区明示待 Lucika 补清单。
+    final quality = await probeIpQuality(const []);
+    final services = await probeServices(const []);
+    if (!mounted) return;
+    setState(() {
+      _ipQuality = quality;
+      _services = services;
+      _probing = false;
+    });
+    _showMessage('12 源与 13 服务清单未核实，待 Lucika 补齐后实测');
+  }
 
   ConnectionController get _controller => widget.controller;
   HopConnectionState get _state => _controller.state;
@@ -231,7 +274,7 @@ class _HomePageState extends State<HomePage> {
             ),
           ),
           FilledButton(
-            onPressed: () => toggleHomeConnection(_controller),
+            onPressed: () => toggleHomeConnection(_controller, appState: widget.appState),
             child: Text(switch (_state) {
               HopConnectionState.disconnected => '连接',
               HopConnectionState.connecting => '取消',
@@ -343,12 +386,24 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _chainCard(BuildContext context) {
-    const hops = ['本机', '演示节点 01（演示）', '互联网'];
+    final appState = widget.appState;
+    final chain = appState?.selectedChain;
+    final byId = {
+      for (final n in appState?.nodes ?? const []) n.id: n,
+    };
+    final hops = chain == null
+        ? const ['本机', '演示节点 01（演示）', '互联网']
+        : [
+            '本机',
+            for (var i = 0; i < chain.memberIds.length; i++)
+              byId[chain.memberIds[i]]?.name ?? '第 ${i + 1} 跳失效',
+            '互联网',
+          ];
     return GlassCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('链路跟踪', style: Theme.of(context).textTheme.labelLarge),
+          Text(chain == null ? '链路跟踪' : '链路跟踪（${chain.name}）', style: Theme.of(context).textTheme.labelLarge),
           const SizedBox(height: HopLayout.groupTitleBottom),
           for (var i = 0; i < hops.length; i++)
             Padding(
@@ -375,12 +430,38 @@ class _HomePageState extends State<HomePage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('服务检测（13 项）', style: Theme.of(context).textTheme.labelLarge),
-          const SizedBox(height: HopLayout.groupTitleBottom),
-          Text(
-            '核心编排与探测口径接入前不展示推定结果，接入后按真实出口实测显示，测不到显示未知。',
-            style: Theme.of(context).textTheme.bodySmall,
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '服务检测（13 项）',
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+              ),
+              TextButton(
+                onPressed: _probing ? null : _runProbes,
+                child: Text(_probing ? '探测中…' : '探测'),
+              ),
+            ],
           ),
+          const SizedBox(height: HopLayout.groupTitleBottom),
+          if (_services.isEmpty)
+            Text(
+              '未知。13 服务清单资料包未列【未核实】，清单补齐后经代理出口实测，测不到显示未知。',
+              style: Theme.of(context).textTheme.bodySmall,
+            )
+          else
+            for (final r in _services)
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(r.name, style: Theme.of(context).textTheme.bodySmall),
+                  Text(
+                    r.reachable == true ? '${r.ms} ms' : '未知',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ],
+              ),
         ],
       ),
     );
@@ -393,10 +474,23 @@ class _HomePageState extends State<HomePage> {
         children: [
           Text('IP 质量详情（12 源）', style: Theme.of(context).textTheme.labelLarge),
           const SizedBox(height: HopLayout.groupTitleBottom),
-          Text(
-            '未知。连通时检测走代理出口，失败显示未知，不回退直连。',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
+          if (_ipQuality.isEmpty)
+            Text(
+              '未知。12 源清单资料包未列【未核实】，清单补齐后 12 源并行经代理出口实测，失败显示未知，不回退直连。',
+              style: Theme.of(context).textTheme.bodySmall,
+            )
+          else
+            for (final r in _ipQuality)
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(r.name, style: Theme.of(context).textTheme.bodySmall),
+                  Text(
+                    r.value ?? '未知',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ],
+              ),
         ],
       ),
     );

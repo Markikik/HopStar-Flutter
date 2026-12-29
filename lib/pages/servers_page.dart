@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../models/demo_data.dart';
+import '../probe/probe.dart';
+import '../state/app_state.dart';
+import 'chain_editor_page.dart';
 import '../theme/hop_theme.dart';
 import '../widgets/badges.dart';
 
@@ -10,9 +13,10 @@ import '../widgets/badges.dart';
 /// 多选导出/节点编辑等待数据层接入，不放假入口；未接入动作明确提示。
 /// 筛选面板细节待同状态截图并排对。
 class ServersPage extends StatefulWidget {
-  const ServersPage({super.key, this.searchFocusNode});
+  const ServersPage({super.key, this.searchFocusNode, this.appState});
 
   final FocusNode? searchFocusNode;
+  final AppState? appState;
 
   @override
   State<ServersPage> createState() => _ServersPageState();
@@ -176,6 +180,30 @@ class _ServersPageState extends State<ServersPage> {
     );
   }
 
+  /// 列表节点延迟实测（到节点服务器）：真实节点逐个 TCP 计时，
+  /// 结果记入 AppState；只有演示数据时明确提示不测假地址。
+  Future<void> _measureVisible() async {
+    final appState = widget.appState;
+    if (appState == null || appState.nodes.isEmpty) {
+      _notReady('测速（尚无真实节点，演示数据不测）');
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('正在测速 ${appState.nodes.length} 个节点…')),
+    );
+    final results = await measureNodeLatencies(appState.nodes);
+    appState.recordNodeLatencies({
+      for (final e in results.entries) e.key: e.value.ms,
+    });
+    if (!mounted) return;
+    final ok = results.values.where((r) => r.measured).length;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('测速完成：$ok/${results.length} 可达，其余不可达或未知'),
+      ),
+    );
+  }
+
   void _notReady(String action) {
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text('$action 待核心与数据层接入，当前为演示切片')));
@@ -220,15 +248,31 @@ class _ServersPageState extends State<ServersPage> {
               const Chip(label: Text('演示数据')),
               const Spacer(),
               OutlinedButton.icon(
+                onPressed: widget.appState == null
+                    ? null
+                    : () => Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) =>
+                              ChainEditorPage(appState: widget.appState!),
+                        ),
+                      ),
+                icon: const Icon(Icons.link, size: 18),
+                label: const Text('链式组合'),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
                 onPressed: _filterPanel,
                 icon: const Icon(Icons.filter_list, size: 18),
                 label: Text(_activeFilters == 0 ? '筛选' : '筛选（$_activeFilters）'),
               ),
               const SizedBox(width: 8),
               OutlinedButton.icon(
-                onPressed: () => _notReady('测速'),
+                onPressed: _measureVisible,
                 icon: const Icon(Icons.speed, size: 18),
-                label: Text('测速（${nodes.length}）'),
+                label: Text(
+                  '测速（${widget.appState?.nodes.length ?? nodes.length}）',
+                ),
               ),
             ],
           ),

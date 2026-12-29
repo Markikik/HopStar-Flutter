@@ -25,6 +25,14 @@ class AppState extends ChangeNotifier {
   /// 链式组合，订阅更新原样保留。
   List<ProxyChain> chains = [];
 
+  /// 当前选中链路 id（首页连接用）；null 表示未选链路。
+  String? selectedChainId;
+
+  /// 节点延迟实测结果（列表延迟，到节点服务器）：id → 毫秒，
+  /// null 值表示测过但不可达；无键表示未测。只内存不落库，
+  /// 过期口径待基线对照【未核实】。
+  Map<String, int?> nodeLatencyMs = {};
+
   /// 防泄露开关（资料包默认开）：关则配置生成不注入 STUN/QUIC
   /// 拦截，DNS 劫持仍保留；关闭须经警告确认（设置页）。
   bool antiLeakEnabled = true;
@@ -81,6 +89,93 @@ class AppState extends ChangeNotifier {
     return imported.length;
   }
 
+  ProxyChain? get selectedChain {
+    for (final chain in chains) {
+      if (chain.id == selectedChainId) return chain;
+    }
+    return null;
+  }
+
+  void selectChain(String? chainId) {
+    selectedChainId = chainId;
+    _save();
+    notifyListeners();
+  }
+
+  /// 新建或更新链路并落库。成员为空明确报错，不存空链。
+  void upsertChain(ProxyChain chain) {
+    if (chain.name.trim().isEmpty) {
+      throw const FormatException('链路名称不能为空');
+    }
+    if (chain.memberIds.isEmpty) {
+      throw FormatException('链路「${chain.name}」成员为空，至少选一跳');
+    }
+    final exists = chains.any((c) => c.id == chain.id);
+    chains = exists
+        ? [for (final c in chains) if (c.id == chain.id) chain else c]
+        : [...chains, chain];
+    addLog('${exists ? '更新' : '新建'}链路「${chain.name}」${chain.memberIds.length} 跳');
+    notifyListeners();
+  }
+
+  /// 克隆链路（新 id、名称加副本），返回克隆体。
+  ProxyChain cloneChain(String chainId) {
+    final source = chains.firstWhere(
+      (c) => c.id == chainId,
+      orElse: () => throw FormatException('找不到链路 $chainId'),
+    );
+    final copy = source.clone(
+      newId: 'chain-${DateTime.now().microsecondsSinceEpoch}',
+    );
+    chains = [...chains, copy];
+    addLog('克隆链路「${source.name}」');
+    notifyListeners();
+    return copy;
+  }
+
+  void deleteChain(String chainId) {
+    final removed = chains.where((c) => c.id == chainId).toList();
+    chains = chains.where((c) => c.id != chainId).toList();
+    if (selectedChainId == chainId) selectedChainId = null;
+    addLog('删除链路${removed.isEmpty ? '' : '「${removed.first.name}」'}');
+    notifyListeners();
+  }
+
+  /// 链路成员校验：逐跳指明失效位置，不静默少跳。
+  /// 返回错误清单，空表示可连接生成。
+  List<String> chainErrors(ProxyChain chain) {
+    final byId = {for (final n in nodes) n.id: n};
+    final errors = <String>[];
+    if (chain.memberIds.isEmpty) {
+      errors.add('链路「${chain.name}」成员为空');
+    }
+    for (var i = 0; i < chain.memberIds.length; i++) {
+      if (!byId.containsKey(chain.memberIds[i])) {
+        errors.add(
+          '链路「${chain.name}」第 ${i + 1} 跳成员失效：'
+          '找不到节点 ${chain.memberIds[i]}',
+        );
+      }
+    }
+    return errors;
+  }
+
+  /// 解析选中链路成员（跳序即成员顺序）；失效抛错指明哪一跳。
+  List<NodeProfile> resolveSelectedChainMembers() {
+    final chain = selectedChain;
+    if (chain == null) throw const FormatException('尚未选择链路');
+    final errors = chainErrors(chain);
+    if (errors.isNotEmpty) throw FormatException(errors.join('；'));
+    final byId = {for (final n in nodes) n.id: n};
+    return [for (final id in chain.memberIds) byId[id]!];
+  }
+
+  /// 记录节点延迟实测（测速按钮结果），null 表示不可达。
+  void recordNodeLatencies(Map<String, int?> results) {
+    nodeLatencyMs = {...nodeLatencyMs, ...results};
+    notifyListeners();
+  }
+
   /// 备份导出 JSON（含订阅地址与节点凭据，属敏感文件，导出须警告）。
   String exportBackupJson() => jsonEncode({
     'app': 'HopStar',
@@ -92,6 +187,7 @@ class AppState extends ChangeNotifier {
     'subscriptions': [for (final s in subscriptions) s.toJson()],
     'nodes': [for (final n in nodes) n.toJson()],
     'chains': [for (final c in chains) c.toJson()],
+    'selectedChainId': selectedChainId,
   });
 
   /// 备份恢复：整份校验通过才替换，失败抛 FormatException 不动现状。
@@ -119,6 +215,7 @@ class AppState extends ChangeNotifier {
     nodes = newNodes;
     chains = newChains;
     antiLeakEnabled = json['antiLeakEnabled'] != false;
+    selectedChainId = json['selectedChainId'] as String?;
     brightness = json['brightness'] == 'light'
         ? Brightness.light
         : Brightness.dark;
@@ -212,6 +309,7 @@ class AppState extends ChangeNotifier {
           .map((e) => ProxyChain.fromJson((e as Map).cast<String, Object?>()))
           .toList();
       antiLeakEnabled = json['antiLeakEnabled'] != false;
+      selectedChainId = json['selectedChainId'] as String?;
       logLines = ((json['logLines'] as List?) ?? const [])
           .map((e) => '$e')
           .toList();
@@ -234,6 +332,7 @@ class AppState extends ChangeNotifier {
           'nodes': [for (final n in nodes) n.toJson()],
           'chains': [for (final c in chains) c.toJson()],
           'antiLeakEnabled': antiLeakEnabled,
+          'selectedChainId': selectedChainId,
           'logLines': logLines,
         }),
       );

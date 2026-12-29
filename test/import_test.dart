@@ -107,10 +107,28 @@ void main() {
     expect(old.port, 8389);
   });
 
-  test('无通行格式 5 类暂定 JSON 往返（未核实格式）', () {
+  test('MASQUE 标准 scheme 往返 + socks4（Lucika 口径）', () {
+    const link =
+        'masque://fake-token@mq.example.com:443?sni=mq.example.com&alpn=h3&custom=1#假MASQUE';
+    final node = parseShareLink(link, groupId: 'sub-a');
+    expect(node.type, NodeType.masque);
+    expect(isStandardShareType(NodeType.masque), isTrue);
+    final exported = exportShareLink(node);
+    expect(exported.startsWith('masque://'), isTrue);
+    final again = parseShareLink(exported, groupId: 'sub-a');
+    expectSameNode(node, again);
+    expect((again.rawFields['query'] as Map)['custom'], '1');
+    final socks4 = parseShareLink(
+      'socks4://fake-user@s4.example.com:1080#假SOCKS4',
+      groupId: 'sub-a',
+    );
+    expect(socks4.type, NodeType.socks);
+    expect(socks4.username, 'fake-user');
+  });
+
+  test('无通行格式 4 类非标准 JSON 往返 + Android 配置 JSON 导入', () {
     for (final type in [
       NodeType.custom,
-      NodeType.masque,
       NodeType.policyGroup,
       NodeType.proxyChain,
       NodeType.customOutbound,
@@ -126,11 +144,31 @@ void main() {
           'members': ['a', 'b'],
         },
       );
+      expect(isStandardShareType(type), isFalse);
       final again = parseShareLink(exportShareLink(node), groupId: 'custom');
       expect(again.type, type);
       expect(again.name, node.name);
       expect((again.rawFields['members'] as List), ['a', 'b']);
     }
+    // Android 配置 JSON 明文导入，未知字段不丢。
+    final fromJson = parseShareLink(
+      jsonEncode({
+        'type': 'ProxyChain',
+        'name': '假链JSON',
+        'address': '',
+        'port': 0,
+        'members': ['a', 'b'],
+        'androidOnlyField': 'keep-me',
+      }),
+      groupId: 'custom',
+    );
+    expect(fromJson.type, NodeType.proxyChain);
+    expect((fromJson.rawFields['members'] as List), ['a', 'b']);
+    expect(fromJson.rawFields['androidOnlyField'], 'keep-me');
+    expect(
+      () => parseShareLink('{"type":"Nope"}', groupId: 'custom'),
+      throwsFormatException,
+    );
   });
 
   test('Clash YAML 受限子集：跳过 dialer-proxy/不支持/缺失并计数', () {

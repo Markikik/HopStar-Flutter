@@ -87,8 +87,9 @@ class _SettingsPageState extends State<SettingsPage> {
     _snack('防泄露已${value ? '开启' : '关闭'}，下次连接生效');
   }
 
-  /// 本地入站端口探测（真实 Socket 连接）：双延迟探测
-  /// （出口路径/节点服务器）排在本轮之后，见差异清单。
+  /// 本地入站端口探测（真实 Socket 连接）。双延迟探测引擎已接
+  /// （节点服务器延迟在服务器页测速、出口路径经 SOCKS CONNECT），
+  /// 12 源/13 服务清单未核实待补，见差异清单。
   Future<void> _probeLocalPorts() async {
     final results = <String>[];
     for (final port in [
@@ -416,8 +417,8 @@ class _SettingsPageState extends State<SettingsPage> {
             _section('尚未接入（明示，不留假开关）', [
               Text(
                 'TUN 数据面（阻断项，单独推进）、WinINet 系统代理刷新、'
-                '开机自启、双延迟探测、链路编辑器、IP 质量 12 源与 '
-                '13 服务：尚未接入。单应用代理 Windows 做不到同等能力，'
+                '开机自启尚未接入；IP 质量 12 源与 13 服务探测引擎已备、'
+                '清单未核实待补。单应用代理 Windows 做不到同等能力，'
                 '列差异不做占位。',
                 style: Theme.of(context).textTheme.bodySmall,
               ),

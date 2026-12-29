@@ -76,6 +76,11 @@ class ConnectionController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 外部校验失败（如链路成员失效）直接上报断链错误，指明原因。
+  void reportError(String message) {
+    _setState(HopConnectionState.broken, error: message);
+  }
+
   void setRouteMode(RouteMode mode) {
     routeMode = mode;
     notifyListeners();

@@ -5,9 +5,11 @@
 // （VMess base64 JSON、VLESS/Trojan/TUIC/AnyTLS/Hysteria2 URI、
 // Shadowsocks SIP002 与旧版 base64、SOCKS/HTTP URI、WireGuard URI），
 // 全部 query 参数原样进 rawFields['query']，导出时回填，保证往返不丢。
-// Custom/MASQUE/PolicyGroup/ProxyChain/CustomOutbound 无通行分享格式
-// 【未核实】，暂用 scheme://base64url(JSON 字段) 的 Windows 侧格式，
-// 待 Lucika 给 Android 口径后对齐，不冒充已对齐。
+// Lucika 2026-12-29 口径：Android scheme 共 vmess/vless/trojan/ss/
+// socks（含 socks4/5）/http/wireguard/tuic/hysteria/hysteria2/masque/
+// anytls，逐协议标准参数往返。Custom/PolicyGroup/ProxyChain/
+// CustomOutbound 无通行分享链接，Windows 侧 JSON 可留但标明非标准，
+// 并能导入 Android 配置 JSON（明文 JSON 对象）。
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
@@ -95,6 +97,7 @@ NodeProfile _build({
           : (type == NodeType.trojan ||
                     type == NodeType.hysteria2 ||
                     type == NodeType.anytls ||
+                    type == NodeType.masque ||
                     type == NodeType.tuic
                 ? 'tls'
                 : ''),
@@ -125,6 +128,8 @@ NodeProfile _build({
 /// 调用方计入跳过清单，不静默丢弃。
 NodeProfile parseShareLink(String link, {required String groupId}) {
   final trimmed = link.trim();
+  // Android 配置 JSON（明文对象）：4 类无通行链接与其它类型均可导入。
+  if (trimmed.startsWith('{')) return _parseAndroidConfigJson(trimmed, groupId);
   final schemeEnd = trimmed.indexOf('://');
   if (schemeEnd <= 0) throw const FormatException('不是分享链接（缺 scheme）');
   final scheme = trimmed.substring(0, schemeEnd).toLowerCase();
@@ -134,7 +139,6 @@ NodeProfile parseShareLink(String link, {required String groupId}) {
     case 'ss':
       return _parseShadowsocks(trimmed, groupId);
     case 'custom':
-    case 'masque':
     case 'policygroup':
     case 'proxychain':
     case 'customoutbound':
@@ -255,7 +259,9 @@ const _schemeTypes = {
   'vless': NodeType.vless,
   'trojan': NodeType.trojan,
   'socks': NodeType.socks,
+  'socks4': NodeType.socks,
   'socks5': NodeType.socks,
+  'masque': NodeType.masque,
   'http': NodeType.http,
   'https': NodeType.http,
   'hysteria2': NodeType.hysteria2,
@@ -316,15 +322,26 @@ NodeProfile _parseUriLink(String link, String scheme, String groupId) {
   );
 }
 
+/// 无通行分享链接的 4 类（Lucika 口径）：导出为 Windows 侧
+/// 非标准 JSON 格式，界面与文档须标明非标准。
+const nonStandardShareTypes = {
+  NodeType.custom,
+  NodeType.policyGroup,
+  NodeType.proxyChain,
+  NodeType.customOutbound,
+};
+
+bool isStandardShareType(NodeType type) =>
+    !nonStandardShareTypes.contains(type);
+
 const _genericSchemes = {
   'custom': NodeType.custom,
-  'masque': NodeType.masque,
   'policygroup': NodeType.policyGroup,
   'proxychain': NodeType.proxyChain,
   'customoutbound': NodeType.customOutbound,
 };
 
-/// 无通行分享格式的 5 类：Windows 侧暂定 JSON 格式【未核实】。
+/// 无通行分享格式的 4 类：Windows 侧非标准 JSON 格式（标明非标准）。
 NodeProfile _parseGenericJson(String link, String scheme, String groupId) {
   final type = _genericSchemes[scheme]!;
   var body = link.substring(scheme.length + 3);
@@ -397,7 +414,6 @@ String exportShareLink(NodeProfile node) {
       final qs = query.isEmpty ? '' : '?${Uri(queryParameters: query).query}';
       return 'ss://$userinfo@${_hostPort(node)}$qs#${Uri.encodeComponent(node.name)}';
     case NodeType.custom ||
-        NodeType.masque ||
         NodeType.policyGroup ||
         NodeType.proxyChain ||
         NodeType.customOutbound:
@@ -443,4 +459,61 @@ String _hostPort(NodeProfile node) {
       ? '[${node.address}]'
       : node.address;
   return '$host:${node.port}';
+}
+
+/// 导入 Android 配置 JSON：字段名与 NodeProfile.toJson 对齐，
+/// 未知字段全量进 rawFields 不丢；type 缺失或未知明确报错。
+NodeProfile _parseAndroidConfigJson(String text, String groupId) {
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(text);
+  } catch (_) {
+    throw const FormatException('配置 JSON 解析失败');
+  }
+  if (decoded is! Map) throw const FormatException('配置 JSON 不是对象');
+  final json = decoded.cast<String, Object?>();
+  final typeLabel = '${json['type'] ?? ''}';
+  final NodeType type;
+  try {
+    type = NodeType.fromLabel(typeLabel);
+  } catch (_) {
+    throw FormatException('配置 JSON 未知节点类型：$typeLabel');
+  }
+  final known = NodeProfile(
+    id: 'tmp',
+    type: type,
+    name: 'tmp',
+    address: '',
+    port: 0,
+  ).toJson().keys.toSet();
+  final extra = <String, Object?>{
+    for (final e in json.entries)
+      if (!known.contains(e.key)) e.key: e.value,
+  };
+  final raw = <String, Object?>{
+    ...((json['rawFields'] as Map?)?.cast<String, Object?>() ?? const {}),
+    ...extra,
+  };
+  final node = NodeProfile.fromJson({
+    ...json,
+    'id': json['id'] ?? 'tmp',
+    'type': type.label,
+    'name': json['name'] ?? type.label,
+    'address': json['address'] ?? '',
+    'port': json['port'] ?? 0,
+    'groupId': groupId,
+    'rawFields': raw,
+  });
+  return node.copyWith(
+    id: stableNodeId(
+      groupId: groupId,
+      type: type,
+      address: node.address,
+      port: node.port,
+      credential: node.credential,
+      username: node.username,
+      uuid: node.uuid,
+      method: node.method,
+    ),
+  );
 }

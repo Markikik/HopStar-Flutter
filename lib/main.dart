@@ -30,7 +30,7 @@ void main() {
   // 托盘与窗口闭环仅 Windows 生效【未真机验证】。
   TrayController(
     controller: controller,
-    onToggleConnect: () => toggleHomeConnection(controller),
+    onToggleConnect: () => toggleHomeConnection(controller, appState: appState),
   ).init();
 }
 
@@ -122,12 +122,12 @@ class _AppShellState extends State<AppShell> {
     _Destination(
       '首页',
       Icons.home_outlined,
-      HomePage(controller: widget.controller),
+      HomePage(controller: widget.controller, appState: widget.appState),
     ),
     _Destination(
       '服务器',
       Icons.dns_outlined,
-      ServersPage(searchFocusNode: _searchFocus),
+      ServersPage(searchFocusNode: _searchFocus, appState: widget.appState),
     ),
     _Destination(
       '订阅',
