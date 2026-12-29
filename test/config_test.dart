@@ -45,8 +45,10 @@ void main() {
       mode: RouteMode.global,
     );
     final outbounds = (config['outbounds']! as List).cast<Map>();
-    expect(outbounds[1]['proxySettings'], {'tag': 'proxy-0'});
-    expect(outbounds[1].containsKey('mux'), isFalse);
+    expect((outbounds[1]['streamSettings'] as Map)['sockopt'], {
+      'dialerProxy': 'proxy-0',
+    });
+    expect((outbounds[1]['settings'] as Map).containsKey('multiplex'), isFalse);
     expect(muxEnabledFor(landing, isLanding: true), isFalse);
     expect(
       muxEnabledFor(
@@ -155,8 +157,10 @@ void main() {
     expect(dnsIn['port'], LocalPorts.localDns);
     expect(dnsIn['protocol'], 'dokodemo-door');
     final rules = ((xray['routing']! as Map)['rules'] as List).cast<Map>();
-    expect(rules.first['inboundTag'], ['dns-in']);
-    expect(rules.first['outboundTag'], 'dns-out');
+    final dnsRule = rules.singleWhere(
+      (r) => ((r['inboundTag'] as List?) ?? const []).contains('dns-in'),
+    );
+    expect(dnsRule['outboundTag'], 'dns-out');
 
     final singBox = generateSingBoxConfig(
       members: [node('b', NodeType.anytls, tls: 'tls')],

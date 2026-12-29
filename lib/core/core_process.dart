@@ -47,7 +47,11 @@ class CoreProcessManager {
 
   RunningProcess? _process;
   CoreKind? _kind;
+  String? _binaryPath;
   bool _stopping = false;
+
+  /// 当前运行核心的二进制路径（Xray statsquery 查询用）。
+  String? get binaryPath => _binaryPath;
 
   /// 异常退出回调：退出码 + 最近输出。
   void Function(CoreKind kind, int exitCode, List<String> output)? onCrash;
@@ -87,6 +91,7 @@ class CoreProcessManager {
     );
     _process = process;
     _kind = plan.kind;
+    _binaryPath = binary;
     unawaited(
       process.exitCode.then((code) {
         final wasStopping = _stopping;
@@ -94,6 +99,7 @@ class CoreProcessManager {
         if (identical(_process, process)) {
           _process = null;
           _kind = null;
+          _binaryPath = null;
         }
         if (!wasStopping) {
           onCrash?.call(plan.kind, code, output);
@@ -117,6 +123,7 @@ class CoreProcessManager {
     if (identical(_process, process)) {
       _process = null;
       _kind = null;
+      _binaryPath = null;
     }
   }
 }

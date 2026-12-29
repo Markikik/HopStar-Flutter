@@ -7,6 +7,7 @@ import '../config/config_generator.dart';
 import '../models/profile.dart';
 import '../theme/hop_theme.dart';
 import 'core_process.dart';
+import 'core_stats.dart';
 import 'core_types.dart';
 import 'system_proxy.dart';
 
@@ -25,6 +26,7 @@ class ConnectionController extends ChangeNotifier {
     required this.proxyGuard,
     this.portProbe,
     this.portConflictProbe,
+    this.statsReaderOverride,
     this.topology = CoreTopology.dualCore,
   }) {
     coreManager.onCrash = _handleCrash;
@@ -41,6 +43,10 @@ class ConnectionController extends ChangeNotifier {
   /// 端口冲突检查注入（测试用）；默认真实 bind 试占。
   /// 返回被占用端口清单，空表示无冲突。
   final Future<List<int>> Function(List<int> ports)? portConflictProbe;
+
+  /// 核心出站计数读取注入（测试用）；默认按计划选
+  /// Xray stats / sing-box clash_api（见 core_stats.dart 口径）。
+  final TrafficCounterReader? Function(CorePlan plan)? statsReaderOverride;
 
   /// 核心形态【未定，实测对照后定】。
   CoreTopology topology;
@@ -62,6 +68,61 @@ class ConnectionController extends ChangeNotifier {
 
   CorePlan? _plan;
   CorePlan? get plan => _plan;
+
+  /// 首页流量卡快照（与 13 服务归因同一计数源）。
+  /// null 表示测不到，界面显示未知，不推定。
+  TrafficSnapshot? _traffic;
+  TrafficSnapshot? get traffic => _traffic;
+
+  final TrafficSampler _sampler = TrafficSampler();
+  Timer? _trafficTimer;
+  TrafficCounterReader? _statsReader;
+
+  /// 核心出站计数总量（13 服务串行探测归因用）。
+  /// 未连接或读不到返回 null，归因判未知。
+  Future<int?> outboundTrafficTotal() async {
+    final reader = _statsReader;
+    if (reader == null || _state != HopConnectionState.connected) {
+      return null;
+    }
+    final counter = await reader();
+    return counter?.total;
+  }
+
+  void _startTrafficSampling() {
+    _trafficTimer?.cancel();
+    _sampler.reset();
+    _traffic = null;
+    final plan = _plan;
+    _statsReader = plan == null
+        ? null
+        : statsReaderOverride?.call(plan) ??
+              trafficReaderForPlan(
+                plan,
+                xrayBinaryPath: coreManager.binaryPath,
+              );
+    if (_statsReader == null) return;
+    Future<void> sample() async {
+      final counter = await _statsReader!();
+      if (_state != HopConnectionState.connected) return;
+      _traffic = _sampler.add(counter, DateTime.now());
+      notifyListeners();
+    }
+
+    unawaited(sample());
+    _trafficTimer = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => unawaited(sample()),
+    );
+  }
+
+  void _stopTrafficSampling() {
+    _trafficTimer?.cancel();
+    _trafficTimer = null;
+    _statsReader = null;
+    _sampler.reset();
+    _traffic = null;
+  }
 
   /// 启动残留清理提示（恢复原值后须提示用户），UI 展示后清除。
   String? startupNotice;
@@ -141,6 +202,7 @@ class ConnectionController extends ChangeNotifier {
       final neededPorts = <int>[
         LocalPorts.socks,
         LocalPorts.localDns,
+        LocalPorts.statsApi,
         if (plan.kind == CoreKind.singBox && topology == CoreTopology.dualCore)
           LocalPorts.singBoxSidecar,
       ];
@@ -172,6 +234,7 @@ class ConnectionController extends ChangeNotifier {
       proxyGuard!.enable(server: LocalPorts.systemProxyServer);
       _connectedAt = DateTime.now();
       _setState(HopConnectionState.connected);
+      _startTrafficSampling();
     } on CoreBinaryMissing catch (e) {
       _setState(HopConnectionState.broken, error: e.toString());
     } on ConfigException catch (e) {
@@ -183,6 +246,7 @@ class ConnectionController extends ChangeNotifier {
 
   /// 断开：先停核心，再恢复系统代理原值。
   Future<void> disconnect() async {
+    _stopTrafficSampling();
     await coreManager.stop();
     proxyGuard?.disable();
     _connectedAt = null;
@@ -191,6 +255,7 @@ class ConnectionController extends ChangeNotifier {
   }
 
   void _handleCrash(CoreKind kind, int exitCode, List<String> output) {
+    _stopTrafficSampling();
     _connectedAt = null;
     // 系统代理保持指向失效端口：断网可接受，恢复直连即泄露。
     _setState(

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../config/config_generator.dart';
 import '../core/connection_controller.dart';
+import '../core/core_stats.dart';
 import '../core/core_types.dart';
 import '../core/tun_elevation.dart';
 import '../probe/probe.dart';
@@ -77,19 +78,21 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     setState(() => _probing = true);
-    final results = await Future.wait<Object>([
-      measureExitLatency204(
-        url: widget.appState?.exitLatencyUrl ?? defaultExitLatencyUrl,
-      ),
-      probeIpQuality(ipQualitySources),
-      probeServices(serviceChecks),
-    ]);
+    // 串行探测：13 服务归因靠核心出站计数差分，并行流量会
+    // 污染差分；三组仍同帧落界面，一次出结果不渐进。
+    final exitLatency = await measureExitLatency204(
+      url: widget.appState?.exitLatencyUrl ?? defaultExitLatencyUrl,
+    );
+    final ipQuality = await probeIpQuality(ipQualitySources);
+    final services = await probeServices(
+      serviceChecks,
+      outboundCounter: _controller.outboundTrafficTotal,
+    );
     if (!mounted) return;
-    // 一次出结果：三组结果同帧落界面，不渐进刷新。
     setState(() {
-      _exitLatency = results[0] as LatencyResult;
-      _ipQuality = results[1] as List<IpQualityResult>;
-      _services = results[2] as List<ServiceResult>;
+      _exitLatency = exitLatency;
+      _ipQuality = ipQuality;
+      _services = services;
       _probing = false;
     });
   }
@@ -397,7 +400,29 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _trafficCard(BuildContext context) {
-    const rows = [('实时上行', '未知'), ('实时下行', '未知'), ('会话流量', '未知')];
+    // 与 13 服务归因同一计数源（核心出站统计差分）；
+    // 测不到显示未知，不推定。
+    final traffic = _controller.traffic;
+    final rows = [
+      (
+        '实时上行',
+        traffic?.uplinkRateBps == null
+            ? '未知'
+            : formatRate(traffic!.uplinkRateBps!),
+      ),
+      (
+        '实时下行',
+        traffic?.downlinkRateBps == null
+            ? '未知'
+            : formatRate(traffic!.downlinkRateBps!),
+      ),
+      (
+        '会话流量',
+        traffic?.sessionTotalBytes == null
+            ? '未知'
+            : formatBytes(traffic!.sessionTotalBytes!),
+      ),
+    ];
     return GlassCard(
       radius: HopLayout.radiusStatCard,
       child: Column(

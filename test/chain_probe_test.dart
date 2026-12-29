@@ -90,8 +90,10 @@ void main() {
       mode: RouteMode.bypass,
     );
     final outbounds = (xray['outbounds'] as List).cast<Map>();
-    expect(outbounds[1]['proxySettings'], {'tag': 'proxy-0'});
-    expect(outbounds[1].containsKey('mux'), isFalse);
+    expect((outbounds[1]['streamSettings'] as Map)['sockopt'], {
+      'dialerProxy': 'proxy-0',
+    });
+    expect((outbounds[1]['settings'] as Map).containsKey('multiplex'), isFalse);
 
     final anytls = fakeNode('anytls://fake@any.example.com:443#AnyTLS跳');
     final singBox = generateSingBoxConfig(

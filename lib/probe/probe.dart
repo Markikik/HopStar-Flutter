@@ -804,71 +804,97 @@ Future<IpQualityResult> _probeOneSource(
 /// 13 服务真实出口连通性：经 SOCKS 出口逐项请求核对目标
 /// （generate_204/zen/models/favicon），拿到 HTTP 响应即连通
 /// （models 未授权 401 也算连通），失败未知、不回退直连。
-/// 真实出口归因靠核心出站计数 [outboundCounter]：探测前后
-/// 计数明确增长才标出口归因，含糊/无计数显示出口未知。
+///
+/// 归因口径（第十步）：串行逐项探测，每项探测前后读核心
+/// 出站计数 [outboundCounter]，计数明确增长才标出口已归因；
+/// 连通但计数无增长/读不到为含糊，重试一次（重新读计数
+/// 再探），仍含糊标出口未知，不报假出口。串行是为了让
+/// 差分只含本项流量，并行探测的计数增长无法逐项归因。
 Future<List<ServiceResult>> probeServices(
   List<ServiceCheck> services, {
   int socksPort = LocalPorts.socks,
   Duration timeout = const Duration(seconds: 8),
   Future<int?> Function()? outboundCounter,
 }) async {
+  final results = <ServiceResult>[];
+  for (final service in services) {
+    if (service.directOnly) {
+      results.add(ServiceResult(name: service.name, note: '只直连或未知'));
+      continue;
+    }
+    var result = await _probeServiceAttributed(
+      service,
+      socksPort: socksPort,
+      timeout: timeout,
+      outboundCounter: outboundCounter,
+    );
+    if (result.reachable == true && !result.exitAttributed) {
+      // 含糊重试一次：仍含糊保持出口未知。
+      final retry = await _probeServiceAttributed(
+        service,
+        socksPort: socksPort,
+        timeout: timeout,
+        outboundCounter: outboundCounter,
+      );
+      if (retry.exitAttributed || retry.reachable == true) result = retry;
+    }
+    results.add(result);
+  }
+  return results;
+}
+
+Future<ServiceResult> _probeServiceAttributed(
+  ServiceCheck service, {
+  required int socksPort,
+  required Duration timeout,
+  required Future<int?> Function()? outboundCounter,
+}) async {
   final before = outboundCounter == null ? null : await outboundCounter();
-  final results = await Future.wait([
-    for (final service in services)
-      () async {
-        if (service.directOnly) {
-          return ServiceResult(name: service.name, note: '只直连或未知');
-        }
-        final watch = Stopwatch()..start();
-        try {
-          final url = service.url;
-          if (url == null) {
-            final r = await measureServiceConnect(
-              service.host,
-              service.port,
-              socksPort: socksPort,
-              timeout: timeout,
-            );
-            return ServiceResult(
-              name: service.name,
-              reachable: r.measured ? true : null,
-              ms: r.ms,
-              note: r.measured ? '出口未知' : null,
-            );
-          }
-          final status = await _httpStatusViaSocks(
-            url,
-            socksPort: socksPort,
-            timeout: timeout,
-          );
-          watch.stop();
-          return ServiceResult(
-            name: service.name,
-            reachable: true,
-            ms: watch.elapsedMilliseconds,
-            note: 'HTTP $status · 出口未知',
-          );
-        } catch (_) {
-          return ServiceResult(name: service.name);
-        }
-      }(),
-  ]);
+  final watch = Stopwatch()..start();
+  ServiceResult result;
+  try {
+    final url = service.url;
+    if (url == null) {
+      final r = await measureServiceConnect(
+        service.host,
+        service.port,
+        socksPort: socksPort,
+        timeout: timeout,
+      );
+      result = ServiceResult(
+        name: service.name,
+        reachable: r.measured ? true : null,
+        ms: r.ms,
+        note: r.measured ? '出口未知' : null,
+      );
+    } else {
+      final status = await _httpStatusViaSocks(
+        url,
+        socksPort: socksPort,
+        timeout: timeout,
+      );
+      watch.stop();
+      result = ServiceResult(
+        name: service.name,
+        reachable: true,
+        ms: watch.elapsedMilliseconds,
+        note: 'HTTP $status · 出口未知',
+      );
+    }
+  } catch (_) {
+    return ServiceResult(name: service.name);
+  }
+  if (result.reachable != true) return result;
   final after = outboundCounter == null ? null : await outboundCounter();
   final attributed = before != null && after != null && after > before;
-  if (!attributed) return results;
-  return [
-    for (final r in results)
-      if (r.reachable == true)
-        ServiceResult(
-          name: r.name,
-          reachable: r.reachable,
-          ms: r.ms,
-          note: r.note?.replaceAll('出口未知', '出口已归因'),
-          exitAttributed: true,
-        )
-      else
-        r,
-  ];
+  if (!attributed) return result;
+  return ServiceResult(
+    name: result.name,
+    reachable: result.reachable,
+    ms: result.ms,
+    note: result.note?.replaceAll('出口未知', '出口已归因'),
+    exitAttributed: true,
+  );
 }
 
 /// 经 SOCKS 出口发 GET 只取状态码（13 服务目标判连通）。

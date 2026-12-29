@@ -55,6 +55,10 @@ class CorePlan {
   final RouteMode routeMode;
 
   String get displayName => members.map((m) => m.name).join(' → ');
+
+  /// 主出站 tag（链尾）：核心出站计数只取此出站，
+  /// 前置跳不重复计入同一流量。
+  String get mainOutboundTag => 'proxy-${members.length - 1}';
 }
 
 /// 按形态与链路成员生成计划。生成失败抛 [ConfigException] 指明原因，

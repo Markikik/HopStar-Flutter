@@ -45,6 +45,11 @@ abstract final class LocalPorts {
   /// 仍为 [socks]，本端口不启用）。
   static const singBoxSidecar = 10811;
 
+  /// 核心出站统计接口（第十步新增，待 Lucika 确认口径）：
+  /// Xray api StatsService 与 sing-box clash_api 共用此端口，
+  /// 同一时刻只跑一个核心计划；只监听 127.0.0.1。
+  static const statsApi = 10812;
+
   /// 系统代理写入值。
   static const systemProxyServer = 'socks=$listenAddress:$socks';
 }
@@ -125,11 +130,16 @@ Map<String, Object?> generateXrayConfig({
     final isLanding = i == members.length - 1;
     final outbound = _xrayOutbound(node, tag: 'proxy-$i');
     if (i > 0) {
-      // 前一跳经本跳出去：detour 串跳（Xray proxySettings）。
-      outbound['proxySettings'] = {'tag': 'proxy-${i - 1}'};
+      // 前一跳经本跳出去：detour 串跳。Xray v26 已移除
+      // proxySettings，改 streamSettings.sockopt.dialerProxy
+      // （官方 v26.12.22 二进制 run -test 实测，2026-12-29）。
+      final stream = outbound['streamSettings']! as Map<String, Object?>;
+      stream['sockopt'] = {'dialerProxy': 'proxy-${i - 1}'};
     }
     if (muxEnabledFor(node, isLanding: isLanding)) {
-      outbound['mux'] = {'enabled': true, 'concurrency': 8};
+      // 旧 mux 字段已被 v26 忽略，改 settings.multiplex。
+      final settings = outbound['settings']! as Map<String, Object?>;
+      settings['multiplex'] = {'enabled': true, 'concurrency': 8};
     }
     outbounds.add(outbound);
   }
@@ -138,7 +148,29 @@ Map<String, Object?> generateXrayConfig({
 
   return {
     'log': {'loglevel': 'warning'},
+    // 核心出站统计（第十步）：stats + StatsService + 出站上下行
+    // 计数，查询走 xray api statsquery 只取主出站。语法与计数
+    // 增长已用官方 Xray v26.12.22 二进制实测（2026-12-29）。
+    'stats': <String, Object?>{},
+    'api': {
+      'tag': 'api',
+      'services': ['StatsService'],
+    },
+    'policy': {
+      'system': {'statsOutboundUplink': true, 'statsOutboundDownlink': true},
+    },
     'inbounds': [
+      {
+        'tag': 'api-in',
+        'port': LocalPorts.statsApi,
+        'listen': LocalPorts.listenAddress,
+        'protocol': 'dokodemo-door',
+        'settings': {
+          'address': LocalPorts.listenAddress,
+          'port': LocalPorts.statsApi,
+          'network': 'tcp',
+        },
+      },
       {
         'tag': 'socks-in',
         'port': LocalPorts.socks,
@@ -182,54 +214,25 @@ Map<String, Object?> generateXrayConfig({
 }
 
 Map<String, Object?> _xrayOutbound(NodeProfile node, {required String tag}) {
+  // Xray v26 出站 settings 已扁平化：vnext/servers 旧格式被
+  // 移除，address/port/凭据直接放 settings（官方 v26.12.22
+  // 二进制 run -test 逐协议实测，2026-12-29）。
   final server = {'address': node.address, 'port': node.port};
   final settings = switch (node.type) {
-    NodeType.vless => {
-      'vnext': [
-        {
-          ...server,
-          'users': [
-            {'id': node.credential, 'encryption': 'none'},
-          ],
-        },
-      ],
-    },
-    NodeType.vmess => {
-      'vnext': [
-        {
-          ...server,
-          'users': [
-            {'id': node.credential, 'security': 'auto'},
-          ],
-        },
-      ],
-    },
-    NodeType.trojan => {
-      'servers': [
-        {...server, 'password': node.credential},
-      ],
-    },
+    NodeType.vless => {...server, 'id': node.credential, 'encryption': 'none'},
+    NodeType.vmess => {...server, 'id': node.credential, 'security': 'auto'},
+    NodeType.trojan => {...server, 'password': node.credential},
     NodeType.shadowsocks => {
-      'servers': [
-        {...server, 'method': node.method, 'password': node.credential},
-      ],
+      ...server,
+      'method': node.method,
+      'password': node.credential,
     },
     NodeType.socks => {
-      'servers': [
-        {
-          ...server,
-          if (node.credential.isNotEmpty)
-            'users': [
-              {'user': node.username, 'pass': node.credential},
-            ],
-        },
-      ],
+      ...server,
+      if (node.username.isNotEmpty) 'user': node.username,
+      if (node.credential.isNotEmpty) 'pass': node.credential,
     },
-    NodeType.http => {
-      'servers': [
-        {...server},
-      ],
-    },
+    NodeType.http => {...server},
     _ => throw ConfigException(
       '节点「${node.name}」类型 ${node.type.label} 的 Xray 生成未实现，不丢跳',
     ),
@@ -295,6 +298,12 @@ List<Map<String, Object?>> _xrayRules(
   // 用户在设置关闭防泄露时只撤 STUN/QUIC 拦截，本地 DNS 入站
   // 仍进 DNS 模块不直连系统解析。
   final antiLeakRules = <Map<String, Object?>>[
+    // 统计 API 入站只进 api 出站，不经代理链。
+    {
+      'type': 'field',
+      'inboundTag': ['api-in'],
+      'outboundTag': 'api',
+    },
     {
       'type': 'field',
       'inboundTag': ['dns-in'],
@@ -374,10 +383,18 @@ Map<String, Object?> generateSingBoxConfig({
   }
   outbounds.add({'type': 'direct', 'tag': 'direct'});
   outbounds.add({'type': 'block', 'tag': 'block'});
-  outbounds.add({'type': 'dns', 'tag': 'dns-out'});
 
   return {
     'log': {'level': 'warn'},
+    // 核心出站统计（第十步）：官方包带 with_clash_api 不带
+    // with_v2ray_api，计数走 clash_api /connections 全局总量。
+    // 语法与计数增长已用官方 sing-box v1.14.10 二进制实测。
+    'experimental': {
+      'clash_api': {
+        'external_controller':
+            '${LocalPorts.listenAddress}:${LocalPorts.statsApi}',
+      },
+    },
     'dns': {
       'servers': [
         {
