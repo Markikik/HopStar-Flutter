@@ -55,7 +55,63 @@ jobs:
           Invoke-WebRequest "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat" -OutFile "$out/geosite.dat"
           Invoke-WebRequest "https://github.com/Loyalsoldier/geoip/releases/latest/download/geoip.dat" -OutFile "$out/geoip.dat"
           Copy-Item (Get-ChildItem cores-dl/sing-box -Recurse -Filter sing-box.exe).FullName $out
+      - name: 编译安装包（Inno Setup 6，运行器预装）
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # 版本号单一来源 pubspec.yaml，包名带版本号。
+          $version = (Select-String -Path pubspec.yaml -Pattern '^version:\s*([0-9]+\.[0-9]+\.[0-9]+)').Matches[0].Groups[1].Value
+          if (-not $version) { throw 'pubspec.yaml 未解析出版本号' }
+          "APP_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) { throw '未找到 Inno Setup 6（ISCC.exe）' }
+          & $iscc "/DAppVersion=$version" packaging\windows\hopstar.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC 编译失败：$LASTEXITCODE" }
+          $setup = "build\installer\HopStar-$version-windows-x64-setup.exe"
+          if (-not (Test-Path $setup)) { throw "安装包未生成：$setup" }
+          Get-FileHash $setup -Algorithm SHA256 | Format-List
+      - name: 安装包冒烟（静默安装/卸载清理，运行器上验）
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = "build\installer\HopStar-$env:APP_VERSION-windows-x64-setup.exe"
+          $dir = Join-Path $env:RUNNER_TEMP 'HopStarSmoke'
+          $dataDir = Join-Path $env:APPDATA 'HopStar'
+          # 静默安装到临时目录，验程序与核心文件就位。
+          $p = Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$dir" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "静默安装失败：$($p.ExitCode)" }
+          foreach ($f in 'hopstar.exe','cores\xray.exe','cores\sing-box.exe','cores\geosite.dat','cores\geoip.dat','unins000.exe') {
+            if (-not (Test-Path (Join-Path $dir $f))) { throw "安装后缺文件：$f" }
+          }
+          # 造残留：用户数据、开机自启 Run 值、系统代理指向 HopStar
+          # 且备份原值为关闭无服务器。卸载应：保留数据、删 Run 值、
+          # 恢复代理原值。
+          New-Item -ItemType Directory -Force $dataDir | Out-Null
+          'keep-me' | Out-File (Join-Path $dataDir 'smoke-keep.txt') -Encoding utf8
+          '{"original":{"enabled":false,"server":"","override":""},"ours":{"enabled":true,"server":"socks=127.0.0.1:10808","override":""}}' |
+            Out-File (Join-Path $dataDir 'system-proxy-backup.json') -Encoding utf8 -NoNewline
+          $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          $inetKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+          Set-ItemProperty $runKey -Name HopStar -Value "`"$dir\hopstar.exe`""
+          Set-ItemProperty $inetKey -Name ProxyEnable -Value 1
+          Set-ItemProperty $inetKey -Name ProxyServer -Value 'socks=127.0.0.1:10808'
+          Remove-ItemProperty $inetKey -Name ProxyOverride -ErrorAction SilentlyContinue
+          $u = Start-Process (Join-Path $dir 'unins000.exe') -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "静默卸载失败：$($u.ExitCode)" }
+          if (Test-Path (Join-Path $dir 'hopstar.exe')) { throw '卸载后程序文件残留' }
+          if (-not (Test-Path (Join-Path $dataDir 'smoke-keep.txt'))) { throw '卸载误删用户数据' }
+          if (Get-ItemProperty $runKey -Name HopStar -ErrorAction SilentlyContinue) { throw '卸载后 Run 值残留' }
+          $inet = Get-ItemProperty $inetKey
+          if ($inet.ProxyEnable -ne 0) { throw "卸载后系统代理未恢复关闭：$($inet.ProxyEnable)" }
+          if ($inet.ProxyServer) { throw "卸载后 ProxyServer 残留：$($inet.ProxyServer)" }
+          if (Test-Path (Join-Path $dataDir 'system-proxy-backup.json')) { throw '卸载后代理备份残留' }
+          Write-Host '安装包冒烟通过：安装就位、卸载清 Run/恢复代理/保留数据'
       - uses: actions/upload-artifact@v4
         with:
-          name: HopStar-0.1.0-windows-x64
+          name: HopStar-${{ env.APP_VERSION }}-windows-x64-setup
+          path: build/installer/HopStar-${{ env.APP_VERSION }}-windows-x64-setup.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HopStar-${{ env.APP_VERSION }}-windows-x64
           path: build/windows/x64/runner/Release

@@ -19,6 +19,9 @@ Flutter 全新写，按 Android 现版 1:1 对齐，目标 Win10/11 x64。
 - 核心拟固定版本待确认：Xray v26.12.22、sing-box v1.14.10
   （见 docs/核心二进制拟固定版本.md）
 - 界面图在 docs/screenshots/，为本机渲染、非 Windows 真机截图
+- 安装器：Inno Setup 6 按当前用户安装，CI 出带版本号安装包
+  HopStar-<版本>-windows-x64-setup.exe 并做静默安装/卸载冒烟；
+  卸载清 Run 值、恢复系统代理原值、默认保留用户数据
 - 全部 Windows 行为【未真机验证】，判读见 docs/Windows真机验证清单.md；
   对齐差异见 docs/对齐差异清单.md
 
