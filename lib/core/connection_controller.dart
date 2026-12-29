@@ -28,6 +28,8 @@ class ConnectionController extends ChangeNotifier {
     this.portConflictProbe,
     this.statsReaderOverride,
     this.topology = CoreTopology.dualCore,
+    this.ruleSets = const RuleSetSourceConfig(),
+    this.ruleSetFileExists,
   }) {
     coreManager.onCrash = _handleCrash;
   }
@@ -50,6 +52,12 @@ class ConnectionController extends ChangeNotifier {
 
   /// 核心形态【未定，实测对照后定】。
   CoreTopology topology;
+
+  /// sing-box 规则集来源（可注入；来源待定，默认本地文件）。
+  RuleSetSourceConfig ruleSets;
+
+  /// 规则集文件存在检查注入（测试用）；默认查真实文件系统。
+  final bool Function(String path)? ruleSetFileExists;
 
   HopConnectionState _state = HopConnectionState.disconnected;
   HopConnectionState get state => _state;
@@ -195,8 +203,22 @@ class ConnectionController extends ChangeNotifier {
         routeMode: routeMode,
         topology: topology,
         antiLeak: antiLeakEnabled,
+        ruleSets: ruleSets,
       );
       _plan = plan;
+      // 规则集缺失明确报错（第十一步）：sing-box 本地规则集
+      // 文件缺哪几个指明哪几个，不静默降级全代理/全直连。
+      if (plan.kind == CoreKind.singBox) {
+        final missing = missingLocalRuleSetFiles(
+          ruleSets,
+          exists: ruleSetFileExists,
+        );
+        if (missing.isNotEmpty) {
+          _setState(HopConnectionState.broken,
+              error: missingRuleSetMessage(missing));
+          return;
+        }
+      }
       // 端口冲突明确报错：启动核心前试占本地端口，被占即指明端口停下，
       // 不静默换端口（换端口会让系统代理与基线口径全部错位）。
       final neededPorts = <int>[

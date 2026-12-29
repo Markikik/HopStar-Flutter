@@ -1,4 +1,7 @@
 import '../models/profile.dart';
+import 'rule_sets.dart';
+
+export 'rule_sets.dart';
 
 /// 配置生成第一版（资料包第 3 节口径）。
 ///
@@ -364,6 +367,7 @@ Map<String, Object?> generateSingBoxConfig({
   required List<NodeProfile> members,
   required RouteMode mode,
   bool antiLeak = true,
+  RuleSetSourceConfig ruleSets = const RuleSetSourceConfig(),
 }) {
   if (members.isEmpty) {
     throw ConfigException('主出站为空，无法生成配置');
@@ -435,6 +439,12 @@ Map<String, Object?> generateSingBoxConfig({
     ],
     'outbounds': outbounds,
     'route': {
+      // 规则集定义（第十一步补齐）：来源可注入，默认本地文件；
+      // 缺失由连接层连接前明确报错，不静默降级。
+      'rule_set': buildRuleSetDefinitions(
+        ruleSets,
+        downloadDetour: 'proxy-${members.length - 1}',
+      ),
       'rules': [
         {'inbound': 'dns-in', 'action': 'hijack-dns'},
         {'protocol': 'dns', 'action': 'hijack-dns'},

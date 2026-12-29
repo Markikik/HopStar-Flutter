@@ -68,6 +68,7 @@ CorePlan buildCorePlan({
   required RouteMode routeMode,
   required CoreTopology topology,
   bool antiLeak = true,
+  RuleSetSourceConfig ruleSets = const RuleSetSourceConfig(),
 }) {
   if (members.isEmpty) {
     throw ConfigException('尚无选中节点，无法连接');
@@ -81,6 +82,7 @@ CorePlan buildCorePlan({
         members: members,
         mode: routeMode,
         antiLeak: antiLeak,
+        ruleSets: ruleSets,
       ),
       members: members,
       routeMode: routeMode,

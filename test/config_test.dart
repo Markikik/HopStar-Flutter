@@ -201,4 +201,58 @@ void main() {
     expect(restored.regionCode, 'HK');
     expect(restored.rawFields['unknownField'], 'keep-me');
   });
+
+  test('sing-box 规则集定义补齐：默认本地文件三集', () {
+    final config = generateSingBoxConfig(
+      members: [node('a', NodeType.anytls, tls: 'tls')],
+      mode: RouteMode.bypass,
+    );
+    final route = config['route']! as Map<String, Object?>;
+    final defs = route['rule_set']! as List;
+    expect(defs.length, 3);
+    final tags = [for (final d in defs) (d as Map)['tag']];
+    expect(tags, containsAll(requiredRuleSetTags));
+    for (final d in defs) {
+      final m = d as Map;
+      expect(m['type'], 'local');
+      expect(m['format'], 'binary');
+      expect(m['path'], 'rulesets/${m['tag']}.srs');
+    }
+  });
+
+  test('规则集远程注入：https 定义与非 https 报错', () {
+    final config = generateSingBoxConfig(
+      members: [node('a', NodeType.tuic, tls: 'tls')],
+      mode: RouteMode.bypass,
+      ruleSets: const RuleSetSourceConfig(
+        remoteUrls: {'geosite-cn': 'https://example.com/geosite-cn.srs'},
+      ),
+    );
+    final defs = (config['route']! as Map)['rule_set']! as List;
+    final remote = defs.cast<Map>().firstWhere((d) => d['tag'] == 'geosite-cn');
+    expect(remote['type'], 'remote');
+    expect(remote['download_detour'], 'proxy-0');
+    expect(remote['update_interval'], '24h');
+    expect(
+      () => buildRuleSetDefinitions(
+        const RuleSetSourceConfig(
+          remoteUrls: {'geosite-cn': 'http://example.com/x.srs'},
+        ),
+        downloadDetour: 'proxy-0',
+      ),
+      throwsFormatException,
+    );
+  });
+
+  test('规则集缺失清单：只报本地缺失，远程不查', () {
+    const source = RuleSetSourceConfig(
+      remoteUrls: {'geoip-cn': 'https://example.com/geoip-cn.srs'},
+    );
+    final missing = missingLocalRuleSetFiles(
+      source,
+      exists: (path) => path.endsWith('geosite-cn.srs'),
+    );
+    expect(missing, ['rulesets/geosite-category-ads-all.srs']);
+    expect(missingRuleSetMessage(missing), contains('不静默降级'));
+  });
 }
