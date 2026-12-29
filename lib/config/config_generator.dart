@@ -7,8 +7,10 @@ import '../models/profile.dart';
 /// sing-box 单核心，第一里程碑实测对照定，本版两种生成都提供。
 ///
 /// 本地入站端口口径已由 Lucika 于 2026-12-29 补齐（见 [LocalPorts]）。
-/// 【未核实】内置规则集文件与 geo 数据来源、节点域名五端点 DoH 竞速
-/// 与旧缓存兜底（属核心编排层）资料包未给数值，本版标注待补。
+/// 内置 6 规则集与 geo、节点域名五端点 DoH 竞速口径资料包已给
+/// （第 3 节），不要再标未给；规则集文件随包来源与竞速实现细节
+/// 待真机对照，见 docs/对齐差异清单.md。
+/// 核心版本已确认固定：Xray v26.12.22、sing-box v1.14.10。
 
 /// 规则模式：绕过大陆 / 全局 / 直连。
 enum RouteMode {
@@ -147,10 +149,25 @@ Map<String, Object?> generateXrayConfig({
           'destOverride': ['http', 'tls', 'quic'],
         },
       },
-      // 本地 DNS 10853 的入站语法待拟固定 Xray 版本确认后接入，
-      // 不凭记忆写配置；端口口径与冲突检查已在编排层落地。
+      // 本地 DNS 入站 10853：dokodemo-door 转 dns 出站。
+      // 语法已用官方 Xray v26.12.22 二进制 run -test 实测通过
+      // （2026-12-29 本机 Linux 包；Windows 真机行为未验证）。
+      {
+        'tag': 'dns-in',
+        'port': LocalPorts.localDns,
+        'listen': LocalPorts.listenAddress,
+        'protocol': 'dokodemo-door',
+        'settings': {
+          'address': LocalPorts.listenAddress,
+          'port': 53,
+          'network': 'tcp,udp',
+        },
+      },
     ],
-    'outbounds': outbounds,
+    'outbounds': [
+      ...outbounds,
+      {'tag': 'dns-out', 'protocol': 'dns'},
+    ],
     'dns': _xrayDns(),
     'routing': {
       'domainStrategy': 'IPIfNonMatch',
@@ -189,11 +206,7 @@ Map<String, Object?> _xrayOutbound(NodeProfile node, {required String tag}) {
     },
     NodeType.shadowsocks => {
       'servers': [
-        {
-          ...server,
-          'method': (node.rawFields['method'] as String?) ?? '',
-          'password': node.credential,
-        },
+        {...server, 'method': node.method, 'password': node.credential},
       ],
     },
     NodeType.socks => {
@@ -202,10 +215,7 @@ Map<String, Object?> _xrayOutbound(NodeProfile node, {required String tag}) {
           ...server,
           if (node.credential.isNotEmpty)
             'users': [
-              {
-                'user': (node.rawFields['username'] as String?) ?? '',
-                'pass': node.credential,
-              },
+              {'user': node.username, 'pass': node.credential},
             ],
         },
       ],
@@ -277,6 +287,12 @@ List<Map<String, Object?>> _xrayRules(
 }) {
   // 防泄露：STUN/QUIC/私有 IPv6 拦截（漏即阻断）。
   final antiLeak = <Map<String, Object?>>[
+    // 本地 DNS 入站一律进 Xray DNS 模块，不直连系统解析。
+    {
+      'type': 'field',
+      'inboundTag': ['dns-in'],
+      'outboundTag': 'dns-out',
+    },
     {
       'type': 'field',
       'protocol': ['stun'],
@@ -375,10 +391,20 @@ Map<String, Object?> generateSingBoxConfig({
         'listen': '127.0.0.1',
         'listen_port': LocalPorts.socks,
       },
+      // 本地 DNS 入站 10853：direct 入站 + hijack-dns 路由规则。
+      // 语法已用官方 sing-box v1.14.10 二进制 check 实测
+      // （2026-12-29 本机 Linux 包；Windows 真机行为未验证）。
+      {
+        'type': 'direct',
+        'tag': 'dns-in',
+        'listen': LocalPorts.listenAddress,
+        'listen_port': LocalPorts.localDns,
+      },
     ],
     'outbounds': outbounds,
     'route': {
       'rules': [
+        {'inbound': 'dns-in', 'action': 'hijack-dns'},
         {'protocol': 'dns', 'action': 'hijack-dns'},
         // 防泄露：STUN/QUIC/私有 IPv6 拦截。
         {'protocol': 'stun', 'action': 'reject'},
@@ -396,6 +422,8 @@ Map<String, Object?> generateSingBoxConfig({
           ? 'direct'
           : 'proxy-${members.length - 1}',
       'auto_detect_interface': true,
+      // sing-box 1.14 必填（官方二进制 check 实测，缺失直接 FATAL）。
+      'default_domain_resolver': 'local-doh',
     },
   };
 }
@@ -419,7 +447,7 @@ Map<String, Object?> _singBoxOutbound(NodeProfile node, {required String tag}) {
     NodeType.tuic => {
       'type': 'tuic',
       ...base,
-      'uuid': (node.rawFields['uuid'] as String?) ?? '',
+      'uuid': node.uuid.isNotEmpty ? node.uuid : node.credential,
       'password': node.credential,
       'tls': {
         'enabled': true,
@@ -430,8 +458,7 @@ Map<String, Object?> _singBoxOutbound(NodeProfile node, {required String tag}) {
       'type': 'socks',
       ...base,
       'version': '5',
-      if ((node.rawFields['username'] as String?)?.isNotEmpty ?? false)
-        'username': node.rawFields['username'],
+      if (node.username.isNotEmpty) 'username': node.username,
       if (node.credential.isNotEmpty) 'password': node.credential,
     },
     NodeType.vless => {'type': 'vless', ...base, 'uuid': node.credential},

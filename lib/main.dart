@@ -10,17 +10,22 @@ import 'core/system_proxy.dart';
 import 'core/system_proxy_windows.dart';
 import 'core/tray_controller.dart';
 import 'pages/home_page.dart';
-import 'pages/pending_page.dart';
 import 'pages/servers_page.dart';
+import 'pages/settings_page.dart';
+import 'pages/subscriptions_page.dart';
+import 'state/app_state.dart';
 import 'theme/hop_theme.dart';
 import 'widgets/badges.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   final controller = createConnectionController();
+  final appState = AppState(
+    storePath: '${hopStarDataDir()}${Platform.pathSeparator}app-state.json',
+  )..load();
   // 启动先清理上次异常退出的系统代理残留，恢复后在首页提示。
   controller.recoverOnStartup();
-  runApp(HopStarApp(controller: controller));
+  runApp(HopStarApp(controller: controller, appState: appState));
   // 托盘与窗口闭环仅 Windows 生效【未真机验证】。
   TrayController(
     controller: controller,
@@ -65,17 +70,25 @@ ConnectionController createConnectionController() {
 }
 
 class HopStarApp extends StatelessWidget {
-  const HopStarApp({super.key, required this.controller});
+  HopStarApp({super.key, required this.controller, AppState? appState})
+    : appState = appState ?? AppState();
 
   final ConnectionController controller;
+  final AppState appState;
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'HopStar',
-      debugShowCheckedModeBanner: false,
-      theme: buildHopTheme(),
-      home: AppShell(controller: controller),
+    return ListenableBuilder(
+      listenable: appState,
+      builder: (context, _) => MaterialApp(
+        title: 'HopStar',
+        debugShowCheckedModeBanner: false,
+        theme: buildHopTheme(
+          brightness: appState.brightness,
+          accent: appState.accent,
+        ),
+        home: AppShell(controller: controller, appState: appState),
+      ),
     );
   }
 }
@@ -90,9 +103,10 @@ class _Destination {
 /// 四页导航壳：左导航 220、窄时 72，内容最大 1120。
 /// 四页结构首页/服务器/订阅/设置（资料包确认），细节待同状态截图并排对。
 class AppShell extends StatefulWidget {
-  const AppShell({super.key, required this.controller});
+  const AppShell({super.key, required this.controller, required this.appState});
 
   final ConnectionController controller;
+  final AppState appState;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -117,23 +131,15 @@ class _AppShellState extends State<AppShell> {
     _Destination(
       '订阅',
       Icons.rss_feed_outlined,
-      PendingPage(
-        title: '订阅',
-        note:
-            '资料包口径已到：订阅增删改、启用停用、用量到期、定时与并行更新，'
-            '更新不删链式组合与自定义节点。同状态截图未到，'
-            '逐页并排对之前不放假入口。',
-      ),
+      SubscriptionsPage(appState: widget.appState),
     ),
     _Destination(
       '设置',
       Icons.settings_outlined,
-      PendingPage(
-        title: '设置',
-        note:
-            '资料包口径已到：规则模式、二级分类设置、主题、备份恢复、'
-            '日志查看导出、关于与更新检查。同状态截图未到，'
-            '逐页并排对之前不放假入口。',
+      SettingsPage(
+        appState: widget.appState,
+        controller: widget.controller,
+        coresDir: '${hopStarDataDir()}${Platform.pathSeparator}cores',
       ),
     ),
   ];

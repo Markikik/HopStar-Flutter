@@ -18,11 +18,13 @@ void main() {
 
     await tester.tap(find.text('订阅').first);
     await tester.pump();
-    expect(find.textContaining('不放假入口'), findsOneWidget);
+    expect(find.text('添加订阅'), findsOneWidget);
+    expect(find.textContaining('节点内容解析尚未接入'), findsOneWidget);
 
     await tester.tap(find.text('设置').first);
     await tester.pump();
-    expect(find.textContaining('二级分类设置'), findsOneWidget);
+    expect(find.text('主题色（只换强调色系）'), findsOneWidget);
+    expect(find.text('下载并校验核心'), findsOneWidget);
   });
 
   testWidgets('首页连接开关接编排：演示数据明确拒绝不假装连通', (tester) async {
@@ -57,5 +59,41 @@ void main() {
     await tester.pump();
     expect(find.text('演示节点 03'), findsOneWidget);
     expect(find.text('演示节点 01'), findsNothing);
+  });
+
+  testWidgets('筛选面板：协议多选真实过滤', (tester) async {
+    tester.view.physicalSize = const Size(1180, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      HopStarApp(controller: createConnectionController()),
+    );
+    await tester.tap(find.text('服务器').first);
+    await tester.pump();
+    await tester.tap(find.text('筛选'));
+    await tester.pumpAndSettle();
+    expect(find.text('协议（多选）'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilterChip, 'TUIC'));
+    await tester.pump();
+    await tester.tap(find.text('完成'));
+    await tester.pumpAndSettle();
+    expect(find.text('演示节点 03'), findsOneWidget);
+    expect(find.text('演示节点 01'), findsNothing);
+    expect(find.text('筛选（1）'), findsOneWidget);
+  });
+
+  testWidgets('设置页主题切换真实生效', (tester) async {
+    tester.view.physicalSize = const Size(1180, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      HopStarApp(controller: createConnectionController()),
+    );
+    await tester.tap(find.text('设置').first);
+    await tester.pump();
+    await tester.tap(find.text('浅色'));
+    await tester.pump();
+    final materialApp = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(materialApp.theme!.brightness, Brightness.light);
   });
 }

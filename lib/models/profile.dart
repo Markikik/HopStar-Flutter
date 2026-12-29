@@ -2,8 +2,10 @@
 // 类型/名称/地址/端口/凭据与传输/TLS/高级字段全量保留，
 // 分享链接导入导出往返不丢字段。
 //
-// 【未核实】ProfileItem 的完整字段清单资料包未给出，本版用已知字段 +
-// [rawFields] 原样保留未知字段，拿到字段清单后逐项强类型化。
+// Lucika 第一轮审计口径：ProfileItem 字段已补，不要再标未给。
+// 本版按资料包字段类别强类型化（类型/名称/地址/端口/凭据/传输/TLS/
+// 高级字段）；逐协议高级字段以强类型字段 + [rawFields] 全量保留兜底，
+// 往返不丢字段。分享链接逐格式字段映射待同状态截图与基线对照。
 
 /// 协议类型（资料包第 3 节全集）。
 enum NodeType {
@@ -38,7 +40,41 @@ enum NodeType {
   }
 }
 
-/// 节点（ProfileItem 的 Windows 侧模型第一版）。
+/// 传输方式强类型（资料包：传输字段全量保留）。
+enum TransportType {
+  tcp('tcp'),
+  ws('ws'),
+  grpc('grpc'),
+  xhttp('xhttp'),
+  httpupgrade('httpupgrade'),
+  kcp('kcp'),
+  quic('quic'),
+  unknown('');
+
+  const TransportType(this.label);
+  final String label;
+  static TransportType fromLabel(String? v) => values.firstWhere(
+    (e) => e.label == (v ?? '').toLowerCase(),
+    orElse: () => TransportType.unknown,
+  );
+}
+
+/// TLS 安全类型强类型。
+enum TlsSecurity {
+  none('none'),
+  tls('tls'),
+  reality('reality'),
+  unknown('');
+
+  const TlsSecurity(this.label);
+  final String label;
+  static TlsSecurity fromLabel(String? v) => values.firstWhere(
+    (e) => e.label == (v ?? '').toLowerCase(),
+    orElse: () => TlsSecurity.unknown,
+  );
+}
+
+/// 节点（ProfileItem 的 Windows 侧模型）。
 class NodeProfile {
   const NodeProfile({
     required this.id,
@@ -47,10 +83,23 @@ class NodeProfile {
     required this.address,
     required this.port,
     this.credential = '',
-    this.transport = 'tcp',
-    this.tlsSecurity = '',
+    this.transportType = TransportType.tcp,
+    this.tlsSecurityType = TlsSecurity.unknown,
     this.sni = '',
     this.groupId = '',
+    this.username = '',
+    this.uuid = '',
+    this.method = '',
+    this.flow = '',
+    this.path = '',
+    this.host = '',
+    this.serviceName = '',
+    this.alpn = const [],
+    this.fingerprint = '',
+    this.publicKey = '',
+    this.shortId = '',
+    this.allowInsecure = false,
+    this.regionCode = '',
     this.rawFields = const {},
   });
 
@@ -63,12 +112,36 @@ class NodeProfile {
   /// 凭据：UUID / 密码 / PSK 等，按类型解释。
   final String credential;
 
-  /// 传输方式：tcp/ws/grpc/xhttp 等。【未核实】完整枚举待字段清单。
-  final String transport;
+  final TransportType transportType;
 
-  /// TLS 安全类型：tls/reality/none/空。Trojan 为 none 时生成配置须拦截报错。
-  final String tlsSecurity;
+  /// Trojan 为 none 时生成配置须拦截报错。
+  final TlsSecurity tlsSecurityType;
   final String sni;
+
+  // 高级字段强类型（逐协议取用，未覆盖的仍在 rawFields 全量保留）。
+  final String username;
+  final String uuid;
+  final String method;
+  final String flow;
+  final String path;
+  final String host;
+  final String serviceName;
+  final List<String> alpn;
+  final String fingerprint;
+  final String publicKey;
+  final String shortId;
+  final bool allowInsecure;
+
+  /// 地区代码（筛选面板地区多选用，如 HK/US；空表示未知）。
+  final String regionCode;
+
+  /// 兼容字符串口径（配置生成与旧数据）。
+  String get transport => transportType == TransportType.unknown
+      ? ((rawFields['transport'] as String?) ?? 'tcp')
+      : transportType.label;
+  String get tlsSecurity => tlsSecurityType == TlsSecurity.unknown
+      ? ((rawFields['tlsSecurity'] as String?) ?? '')
+      : tlsSecurityType.label;
 
   /// 所属分组（订阅或固定自定义分组）。
   final String groupId;
@@ -86,9 +159,22 @@ class NodeProfile {
       address: address,
       port: port,
       credential: credential,
-      transport: transport,
-      tlsSecurity: tlsSecurity,
+      transportType: transportType,
+      tlsSecurityType: tlsSecurityType,
       sni: sni,
+      username: username,
+      uuid: uuid,
+      method: method,
+      flow: flow,
+      path: path,
+      host: host,
+      serviceName: serviceName,
+      alpn: alpn,
+      fingerprint: fingerprint,
+      publicKey: publicKey,
+      shortId: shortId,
+      allowInsecure: allowInsecure,
+      regionCode: regionCode,
       groupId: groupId ?? this.groupId,
       rawFields: rawFields,
     );
@@ -104,11 +190,28 @@ class NodeProfile {
     'transport': transport,
     'tlsSecurity': tlsSecurity,
     'sni': sni,
+    'username': username,
+    'uuid': uuid,
+    'method': method,
+    'flow': flow,
+    'path': path,
+    'host': host,
+    'serviceName': serviceName,
+    'alpn': alpn,
+    'fingerprint': fingerprint,
+    'publicKey': publicKey,
+    'shortId': shortId,
+    'allowInsecure': allowInsecure,
+    'regionCode': regionCode,
     'groupId': groupId,
     'rawFields': rawFields,
   };
 
   factory NodeProfile.fromJson(Map<String, Object?> json) {
+    final raw =
+        (json['rawFields'] as Map?)?.cast<String, Object?>() ?? const {};
+    String pick(String key) =>
+        (json[key] as String?) ?? (raw[key] as String?) ?? '';
     return NodeProfile(
       id: json['id']! as String,
       type: NodeType.fromLabel(json['type']! as String),
@@ -116,12 +219,30 @@ class NodeProfile {
       address: json['address']! as String,
       port: json['port']! as int,
       credential: (json['credential'] as String?) ?? '',
-      transport: (json['transport'] as String?) ?? 'tcp',
-      tlsSecurity: (json['tlsSecurity'] as String?) ?? '',
+      transportType: TransportType.fromLabel(
+        (json['transport'] as String?) ?? 'tcp',
+      ),
+      tlsSecurityType: TlsSecurity.fromLabel(json['tlsSecurity'] as String?),
       sni: (json['sni'] as String?) ?? '',
       groupId: (json['groupId'] as String?) ?? '',
-      rawFields:
-          (json['rawFields'] as Map?)?.cast<String, Object?>() ?? const {},
+      username: pick('username'),
+      uuid: pick('uuid'),
+      method: pick('method'),
+      flow: pick('flow'),
+      path: pick('path'),
+      host: pick('host'),
+      serviceName: pick('serviceName'),
+      alpn: ((json['alpn'] as List?) ?? (raw['alpn'] as List?) ?? const [])
+          .cast<String>(),
+      fingerprint: pick('fingerprint'),
+      publicKey: pick('publicKey'),
+      shortId: pick('shortId'),
+      allowInsecure:
+          (json['allowInsecure'] as bool?) ??
+          (raw['allowInsecure'] as bool?) ??
+          false,
+      regionCode: pick('regionCode'),
+      rawFields: raw,
     );
   }
 }
@@ -192,6 +313,53 @@ class Subscription {
   final int? downloadBytes;
   final int? totalBytes;
   final DateTime? expireAt;
+
+  Subscription copyWith({
+    String? name,
+    String? url,
+    bool? enabled,
+    int? updateIntervalHours,
+    int? uploadBytes,
+    int? downloadBytes,
+    int? totalBytes,
+    DateTime? expireAt,
+  }) => Subscription(
+    id: id,
+    name: name ?? this.name,
+    url: url ?? this.url,
+    enabled: enabled ?? this.enabled,
+    updateIntervalHours: updateIntervalHours ?? this.updateIntervalHours,
+    uploadBytes: uploadBytes ?? this.uploadBytes,
+    downloadBytes: downloadBytes ?? this.downloadBytes,
+    totalBytes: totalBytes ?? this.totalBytes,
+    expireAt: expireAt ?? this.expireAt,
+  );
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'name': name,
+    'url': url,
+    'enabled': enabled,
+    'updateIntervalHours': updateIntervalHours,
+    'uploadBytes': uploadBytes,
+    'downloadBytes': downloadBytes,
+    'totalBytes': totalBytes,
+    'expireAt': expireAt?.toIso8601String(),
+  };
+
+  factory Subscription.fromJson(Map<String, Object?> json) => Subscription(
+    id: json['id']! as String,
+    name: json['name']! as String,
+    url: json['url']! as String,
+    enabled: (json['enabled'] as bool?) ?? true,
+    updateIntervalHours: (json['updateIntervalHours'] as int?) ?? 0,
+    uploadBytes: json['uploadBytes'] as int?,
+    downloadBytes: json['downloadBytes'] as int?,
+    totalBytes: json['totalBytes'] as int?,
+    expireAt: json['expireAt'] == null
+        ? null
+        : DateTime.parse(json['expireAt']! as String),
+  );
 
   /// 解析 Subscription-Userinfo 头：upload=; download=; total=; expire=。
   factory Subscription.fromUserinfo({

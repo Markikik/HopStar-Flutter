@@ -16,8 +16,10 @@ NodeProfile node(
     address: 'example.com',
     port: 443,
     credential: 'secret-$id',
-    transport: transport,
-    tlsSecurity: tls,
+    transportType: TransportType.fromLabel(transport),
+    tlsSecurityType: TlsSecurity.fromLabel(tls),
+    username: (raw['username'] as String?) ?? '',
+    uuid: (raw['uuid'] as String?) ?? '',
     rawFields: raw,
   );
 }
@@ -141,5 +143,58 @@ void main() {
     expect(warnings.single, contains('不保证'));
     final rules = ((config['route']! as Map)['rules'] as List).cast<Map>();
     expect(rules.first['protocol'], 'stun');
+  });
+
+  test('本地 DNS 入站 10853：Xray dokodemo-door 与 sing-box hijack', () {
+    final xray = generateXrayConfig(
+      members: [node('a', NodeType.vless, tls: 'tls')],
+      mode: RouteMode.bypass,
+    );
+    final inbounds = (xray['inbounds']! as List).cast<Map>();
+    final dnsIn = inbounds.singleWhere((i) => i['tag'] == 'dns-in');
+    expect(dnsIn['port'], LocalPorts.localDns);
+    expect(dnsIn['protocol'], 'dokodemo-door');
+    final rules = ((xray['routing']! as Map)['rules'] as List).cast<Map>();
+    expect(rules.first['inboundTag'], ['dns-in']);
+    expect(rules.first['outboundTag'], 'dns-out');
+
+    final singBox = generateSingBoxConfig(
+      members: [node('b', NodeType.anytls, tls: 'tls')],
+      mode: RouteMode.global,
+    );
+    final sbInbounds = (singBox['inbounds']! as List).cast<Map>();
+    expect(
+      sbInbounds.any((i) => i['tag'] == 'dns-in' && i['listen_port'] == 10853),
+      isTrue,
+    );
+    final sbRules = ((singBox['route']! as Map)['rules'] as List).cast<Map>();
+    expect(sbRules.first['inbound'], 'dns-in');
+    expect(sbRules.first['action'], 'hijack-dns');
+    expect((singBox['route']! as Map)['default_domain_resolver'], 'local-doh');
+  });
+
+  test('模型强类型：枚举与高级字段往返，rawFields 不丢', () {
+    final original = NodeProfile(
+      id: 'x',
+      type: NodeType.vless,
+      name: '强类型节点',
+      address: 'example.com',
+      port: 443,
+      credential: 'uuid-1',
+      transportType: TransportType.ws,
+      tlsSecurityType: TlsSecurity.reality,
+      path: '/ws',
+      host: 'cdn.example.com',
+      publicKey: 'pk',
+      shortId: 'ab',
+      regionCode: 'HK',
+      rawFields: const {'unknownField': 'keep-me'},
+    );
+    final restored = NodeProfile.fromJson(original.toJson());
+    expect(restored.transportType, TransportType.ws);
+    expect(restored.tlsSecurityType, TlsSecurity.reality);
+    expect(restored.path, '/ws');
+    expect(restored.regionCode, 'HK');
+    expect(restored.rawFields['unknownField'], 'keep-me');
   });
 }

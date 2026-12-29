@@ -3,7 +3,10 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hopstar/config/config_generator.dart';
+import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:hopstar/core/connection_controller.dart';
+import 'package:hopstar/core/core_download.dart';
 import 'package:hopstar/core/core_process.dart';
 import 'package:hopstar/core/core_types.dart';
 import 'package:hopstar/core/process_runner.dart';
@@ -349,5 +352,45 @@ HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settin
     expect(parseRegQueryValue(output, 'ProxyEnable'), '1');
     expect(parseRegQueryValue(output, 'ProxyServer'), 'socks=127.0.0.1:10808');
     expect(parseRegQueryValue(output, 'ProxyOverride'), isNull);
+  });
+
+  test('核心下载：SHA-256 不符拒绝，符合则解压安装', () async {
+    final archive = Archive()..addFile(ArchiveFile('xray.exe', 3, [1, 2, 3]));
+    final zipBytes = ZipEncoder().encode(archive);
+    final goodHash = crypto.sha256.convert(zipBytes).toString();
+    final dir = await Directory.systemTemp.createTemp('hopstar-cores-');
+    addTearDown(() => dir.delete(recursive: true));
+
+    final bad = PinnedCore(
+      kind: CoreKind.xray,
+      version: 'v26.12.22',
+      assetName: 'Xray-windows-64.zip',
+      sha256: '0' * 64,
+    );
+    await expectLater(
+      downloadAndInstallCore(
+        bad,
+        coresDir: dir.path,
+        fetcher: (_) async => zipBytes,
+      ),
+      throwsA(isA<CoreDownloadException>()),
+    );
+    expect(installedCoreNames(dir.path), isEmpty);
+
+    final good = PinnedCore(
+      kind: CoreKind.xray,
+      version: 'v26.12.22',
+      assetName: 'Xray-windows-64.zip',
+      sha256: goodHash,
+    );
+    final installed = await downloadAndInstallCore(
+      good,
+      coresDir: dir.path,
+      fetcher: (_) async => zipBytes,
+    );
+    expect(installed.existsSync(), isTrue);
+    expect(installedCoreNames(dir.path), ['xray.exe']);
+    expect(verifySha256(zipBytes, goodHash), isTrue);
+    expect(pinnedCores.map((c) => c.version), ['v26.12.22', '1.14.10']);
   });
 }

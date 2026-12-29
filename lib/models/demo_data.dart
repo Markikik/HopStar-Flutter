@@ -7,6 +7,7 @@ class DemoNode {
     required this.group,
     required this.protocol,
     required this.demoLatencyMs,
+    this.region = '未知',
   });
 
   final String id;
@@ -16,6 +17,9 @@ class DemoNode {
 
   /// 演示用延迟，null 表示测不到，界面显示「未知」。
   final int? demoLatencyMs;
+
+  /// 地区（筛选面板地区多选用，演示值）。
+  final String region;
 }
 
 const demoGroups = ['全部', '演示分组甲', '演示分组乙'];
@@ -27,6 +31,7 @@ const demoNodes = [
     group: '演示分组甲',
     protocol: 'VLESS',
     demoLatencyMs: 86,
+    region: '香港',
   ),
   DemoNode(
     id: 'demo-2',
@@ -34,6 +39,7 @@ const demoNodes = [
     group: '演示分组甲',
     protocol: 'AnyTLS',
     demoLatencyMs: 142,
+    region: '日本',
   ),
   DemoNode(
     id: 'demo-3',
@@ -41,6 +47,7 @@ const demoNodes = [
     group: '演示分组乙',
     protocol: 'TUIC',
     demoLatencyMs: null,
+    region: '新加坡',
   ),
   DemoNode(
     id: 'demo-4',
@@ -48,5 +55,6 @@ const demoNodes = [
     group: '演示分组乙',
     protocol: 'SOCKS5 落地',
     demoLatencyMs: 210,
+    region: '美国',
   ),
 ];

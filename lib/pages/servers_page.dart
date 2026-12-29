@@ -4,10 +4,11 @@ import '../models/demo_data.dart';
 import '../theme/hop_theme.dart';
 import '../widgets/badges.dart';
 
-/// 服务器页切片（资料包对齐清单）：分组、搜索、节点两列网格、
-/// 协议徽标、延迟标签、选中态、右键菜单、测速按钮显示数量。
-/// 筛选排序/多选导出/节点编辑等待截图与数据层接入，不放假入口；
-/// 未接入动作明确提示，不假装可用。
+/// 服务器页切片（资料包对齐清单）：分组、搜索、筛选面板（协议/地区
+/// 多选、只看可用/隐藏不可达、排序）、节点两列网格、协议徽标、
+/// 延迟标签、选中态、右键菜单、测速按钮显示数量。
+/// 多选导出/节点编辑等待数据层接入，不放假入口；未接入动作明确提示。
+/// 筛选面板细节待同状态截图并排对。
 class ServersPage extends StatefulWidget {
   const ServersPage({super.key, this.searchFocusNode});
 
@@ -22,14 +23,158 @@ class _ServersPageState extends State<ServersPage> {
   String _group = demoGroups.first;
   String? _selectedId = demoNodes.first.id;
 
-  List<DemoNode> get _visible => demoNodes.where((node) {
-    final inGroup = _group == demoGroups.first || node.group == _group;
-    final inQuery =
-        _query.isEmpty ||
-        node.name.contains(_query) ||
-        node.protocol.toLowerCase().contains(_query.toLowerCase());
-    return inGroup && inQuery;
-  }).toList();
+  // 筛选面板状态：协议/地区多选（空=不限）、只看可用、隐藏不可达、排序。
+  final Set<String> _protocols = {};
+  final Set<String> _regions = {};
+  bool _onlyAvailable = false;
+  bool _hideUnreachable = false;
+  String _sort = '默认';
+
+  int get _activeFilters =>
+      _protocols.length +
+      _regions.length +
+      (_onlyAvailable ? 1 : 0) +
+      (_hideUnreachable ? 1 : 0);
+
+  List<DemoNode> get _visible {
+    final nodes = demoNodes.where((node) {
+      final inGroup = _group == demoGroups.first || node.group == _group;
+      final inQuery =
+          _query.isEmpty ||
+          node.name.contains(_query) ||
+          node.protocol.toLowerCase().contains(_query.toLowerCase());
+      final inProtocol =
+          _protocols.isEmpty || _protocols.contains(node.protocol);
+      final inRegion = _regions.isEmpty || _regions.contains(node.region);
+      // 可用/不可达以延迟实测为准：未测（未知）不算可用也不算不可达，
+      // 不推定。只看可用只留测得延迟的；隐藏不可达只藏超时标记，
+      // 演示数据无超时标记，故该项当前不藏未测节点并在面板明示。
+      final available = !_onlyAvailable || node.demoLatencyMs != null;
+      return inGroup && inQuery && inProtocol && inRegion && available;
+    }).toList();
+    switch (_sort) {
+      case '名称':
+        nodes.sort((a, b) => a.name.compareTo(b.name));
+      case '延迟':
+        nodes.sort(
+          (a, b) => (a.demoLatencyMs ?? 1 << 30).compareTo(
+            b.demoLatencyMs ?? 1 << 30,
+          ),
+        );
+    }
+    return nodes;
+  }
+
+  Future<void> _filterPanel() async {
+    final protocols = demoNodes.map((n) => n.protocol).toSet().toList()..sort();
+    final regions = demoNodes.map((n) => n.region).toSet().toList()..sort();
+    await showDialog<void>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setLocal) => AlertDialog(
+          title: const Text('筛选'),
+          content: SizedBox(
+            width: 520,
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('协议（多选）'),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: HopLayout.tagGap,
+                    children: [
+                      for (final protocol in protocols)
+                        FilterChip(
+                          label: Text(protocol),
+                          selected: _protocols.contains(protocol),
+                          onSelected: (v) => setLocal(
+                            () => setState(
+                              () => v
+                                  ? _protocols.add(protocol)
+                                  : _protocols.remove(protocol),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  const Text('地区（多选）'),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: HopLayout.tagGap,
+                    children: [
+                      for (final region in regions)
+                        FilterChip(
+                          label: Text(region),
+                          selected: _regions.contains(region),
+                          onSelected: (v) => setLocal(
+                            () => setState(
+                              () => v
+                                  ? _regions.add(region)
+                                  : _regions.remove(region),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    title: const Text('只看可用'),
+                    subtitle: const Text('只留测得延迟的节点，未测不算可用'),
+                    value: _onlyAvailable,
+                    onChanged: (v) =>
+                        setLocal(() => setState(() => _onlyAvailable = v)),
+                  ),
+                  SwitchListTile(
+                    title: const Text('隐藏不可达'),
+                    subtitle: const Text('只藏测速超时标记，未测节点不推定为不可达'),
+                    value: _hideUnreachable,
+                    onChanged: (v) =>
+                        setLocal(() => setState(() => _hideUnreachable = v)),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text('排序'),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: HopLayout.tagGap,
+                    children: [
+                      for (final sort in ['默认', '名称', '延迟'])
+                        ChoiceChip(
+                          label: Text(sort),
+                          selected: _sort == sort,
+                          onSelected: (_) =>
+                              setLocal(() => setState(() => _sort = sort)),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => setLocal(
+                () => setState(() {
+                  _protocols.clear();
+                  _regions.clear();
+                  _onlyAvailable = false;
+                  _hideUnreachable = false;
+                  _sort = '默认';
+                }),
+              ),
+              child: const Text('清除筛选'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('完成'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   void _notReady(String action) {
     ScaffoldMessenger.of(context)
@@ -74,6 +219,12 @@ class _ServersPageState extends State<ServersPage> {
               const SizedBox(width: 12),
               const Chip(label: Text('演示数据')),
               const Spacer(),
+              OutlinedButton.icon(
+                onPressed: _filterPanel,
+                icon: const Icon(Icons.filter_list, size: 18),
+                label: Text(_activeFilters == 0 ? '筛选' : '筛选（$_activeFilters）'),
+              ),
+              const SizedBox(width: 8),
               OutlinedButton.icon(
                 onPressed: () => _notReady('测速'),
                 icon: const Icon(Icons.speed, size: 18),
