@@ -20,7 +20,7 @@ void main() {
 
     await tester.tap(find.text('设置').first);
     await tester.pump();
-    expect(find.textContaining('二级设置'), findsOneWidget);
+    expect(find.textContaining('二级分类设置'), findsOneWidget);
   });
 
   testWidgets('首页连接开关走四状态中的连接流程', (tester) async {
@@ -34,7 +34,7 @@ void main() {
     expect(find.text('连接中'), findsOneWidget);
 
     await tester.pump(const Duration(milliseconds: 1000));
-    expect(find.text('已连接'), findsOneWidget);
+    expect(find.textContaining('已连接'), findsOneWidget);
     expect(find.text('未知'), findsWidgets);
 
     await tester.tap(find.text('断开'));

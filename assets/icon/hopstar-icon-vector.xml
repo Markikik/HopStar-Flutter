@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M40.07,30.25 A17,17 0 0 1 67.93,30.25"
+        android:strokeWidth="2.4"
+        android:strokeColor="#14D97E"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M43.76,32.83 A12.5,12.5 0 0 1 64.24,32.83"
+        android:strokeWidth="2.4"
+        android:strokeColor="#14D97E"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M47.45,35.41 A8,8 0 0 1 60.55,35.41"
+        android:strokeWidth="2.4"
+        android:strokeColor="#14D97E"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M54,39 L76,46.5 C76,46.5 76,72 54,89 C32,72 32,46.5 32,46.5 Z"
+        android:fillColor="#06331D"
+        android:strokeWidth="3.6"
+        android:strokeColor="#14D97E"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M43.6,54.5 h20.8 a1.6,1.6 0 0 1 1.6,1.6 v2.3 a1.6,1.6 0 0 1 -1.6,1.6 h-20.8 a1.6,1.6 0 0 1 -1.6,-1.6 v-2.3 a1.6,1.6 0 0 1 1.6,-1.6 Z M43.6,62 h20.8 a1.6,1.6 0 0 1 1.6,1.6 v2.3 a1.6,1.6 0 0 1 -1.6,1.6 h-20.8 a1.6,1.6 0 0 1 -1.6,-1.6 v-2.3 a1.6,1.6 0 0 1 1.6,-1.6 Z M43.6,69.5 h20.8 a1.6,1.6 0 0 1 1.6,1.6 v2.3 a1.6,1.6 0 0 1 -1.6,1.6 h-20.8 a1.6,1.6 0 0 1 -1.6,-1.6 v-2.3 a1.6,1.6 0 0 1 1.6,-1.6 Z"
+        android:fillColor="#0FCB72" />
+    <path
+        android:pathData="M44.2,56.10 h5.5 M44.2,57.25 h5.5 M44.2,58.40 h5.5 M44.2,63.60 h5.5 M44.2,64.75 h5.5 M44.2,65.90 h5.5 M44.2,71.10 h5.5 M44.2,72.25 h5.5 M44.2,73.40 h5.5"
+        android:strokeWidth="0.9"
+        android:strokeColor="#06331D"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M63.25,56.1 a0.55,0.55 0 1 0 1.1,0 a0.55,0.55 0 1 0 -1.1,0 Z M63.25,57.25 a0.55,0.55 0 1 0 1.1,0 a0.55,0.55 0 1 0 -1.1,0 Z M63.25,58.4 a0.55,0.55 0 1 0 1.1,0 a0.55,0.55 0 1 0 -1.1,0 Z M63.25,63.6 a0.55,0.55 0 1 0 1.1,0 a0.55,0.55 0 1 0 -1.1,0 Z M63.25,64.75 a0.55,0.55 0 1 0 1.1,0 a0.55,0.55 0 1 0 -1.1,0 Z M63.25,65.9 a0.55,0.55 0 1 0 1.1,0 a0.55,0.55 0 1 0 -1.1,0 Z M63.25,71.1 a0.55,0.55 0 1 0 1.1,0 a0.55,0.55 0 1 0 -1.1,0 Z M63.25,72.25 a0.55,0.55 0 1 0 1.1,0 a0.55,0.55 0 1 0 -1.1,0 Z M63.25,73.39999999999999 a0.55,0.55 0 1 0 1.1,0 a0.55,0.55 0 1 0 -1.1,0 Z"
+        android:fillColor="#D8FFE9" />
+</vector>

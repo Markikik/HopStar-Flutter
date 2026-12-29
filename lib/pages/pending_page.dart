@@ -16,7 +16,7 @@ class PendingPage extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title, style: Theme.of(context).textTheme.headlineSmall),
+          Text(title, style: Theme.of(context).textTheme.headlineMedium),
           const SizedBox(height: 20),
           Card(
             child: Padding(

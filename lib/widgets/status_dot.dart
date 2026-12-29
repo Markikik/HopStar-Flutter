@@ -17,7 +17,7 @@ class _StatusDotState extends State<StatusDot>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1400),
+    duration: HopMotion.connectionGlow,
   );
 
   bool get _shouldBreathe =>

@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'pages/home_page.dart';
 import 'pages/pending_page.dart';
 import 'pages/servers_page.dart';
 import 'theme/hop_theme.dart';
+import 'widgets/badges.dart';
 
 void main() {
   runApp(const HopStarApp());
@@ -31,7 +33,7 @@ class _Destination {
 }
 
 /// 四页导航壳：左导航 220、窄时 72，内容最大 1120。
-/// 四页名称暂定首页/服务器/订阅/设置，待 Lucika 截图口径确认后对齐。
+/// 四页结构首页/服务器/订阅/设置（资料包确认），细节待同状态截图并排对。
 class AppShell extends StatefulWidget {
   const AppShell({super.key});
 
@@ -42,17 +44,24 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell> {
   int _index = 0;
 
-  static const _destinations = [
+  final _searchFocus = FocusNode();
+
+  late final _destinations = [
     _Destination('首页', Icons.home_outlined, HomePage()),
-    _Destination('服务器', Icons.dns_outlined, ServersPage()),
+    _Destination(
+      '服务器',
+      Icons.dns_outlined,
+      ServersPage(searchFocusNode: _searchFocus),
+    ),
     _Destination(
       '订阅',
       Icons.rss_feed_outlined,
       PendingPage(
         title: '订阅',
         note:
-            '订阅页待 Lucika 的同状态截图与数据口径到位后按 Android 1:1 实现，'
-            '在此之前不放假入口。',
+            '资料包口径已到：订阅增删改、启用停用、用量到期、定时与并行更新，'
+            '更新不删链式组合与自定义节点。同状态截图未到，'
+            '逐页并排对之前不放假入口。',
       ),
     ),
     _Destination(
@@ -61,8 +70,9 @@ class _AppShellState extends State<AppShell> {
       PendingPage(
         title: '设置',
         note:
-            '设置页（含二级设置）待 Lucika 的同状态截图与口径到位后按 Android 1:1 实现，'
-            '在此之前不放假入口。',
+            '资料包口径已到：规则模式、二级分类设置、主题、备份恢复、'
+            '日志查看导出、关于与更新检查。同状态截图未到，'
+            '逐页并排对之前不放假入口。',
       ),
     ),
   ];
@@ -72,30 +82,54 @@ class _AppShellState extends State<AppShell> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final narrow = constraints.maxWidth < HopLayout.navNarrowBreakpoint;
-        return Scaffold(
-          body: Row(
-            children: [
-              _NavRail(
-                narrow: narrow,
-                index: _index,
-                destinations: _destinations,
-                onSelect: (i) => setState(() => _index = i),
-              ),
-              const VerticalDivider(width: 1, color: HopColors.border),
-              Expanded(
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      maxWidth: HopLayout.contentMaxWidth,
-                    ),
-                    child: IndexedStack(
+        return CallbackShortcuts(
+          bindings: {
+            for (var i = 0; i < 4; i++)
+              SingleActivator(
+                [
+                  LogicalKeyboardKey.digit1,
+                  LogicalKeyboardKey.digit2,
+                  LogicalKeyboardKey.digit3,
+                  LogicalKeyboardKey.digit4,
+                ][i],
+                control: true,
+              ): () =>
+                  setState(() => _index = i),
+            const SingleActivator(LogicalKeyboardKey.keyF, control: true): () {
+              setState(() => _index = 1);
+              _searchFocus.requestFocus();
+            },
+          },
+          child: Focus(
+            autofocus: true,
+            child: Scaffold(
+              body: HopBackground(
+                child: Row(
+                  children: [
+                    _NavRail(
+                      narrow: narrow,
                       index: _index,
-                      children: [for (final d in _destinations) d.page],
+                      destinations: _destinations,
+                      onSelect: (i) => setState(() => _index = i),
                     ),
-                  ),
+                    const VerticalDivider(width: 1, color: HopColors.border),
+                    Expanded(
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            maxWidth: HopLayout.contentMaxWidth,
+                          ),
+                          child: IndexedStack(
+                            index: _index,
+                            children: [for (final d in _destinations) d.page],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ],
+            ),
           ),
         );
       },
@@ -120,7 +154,7 @@ class _NavRail extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       width: narrow ? HopLayout.navWidthNarrow : HopLayout.navWidth,
-      color: HopColors.surface,
+      color: HopColors.bottom,
       padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -128,7 +162,11 @@ class _NavRail extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(bottom: 24),
             child: narrow
-                ? const Icon(Icons.star, color: HopColors.accent, size: 28)
+                ? Image.asset(
+                    'assets/icon/hopstar-icon.png',
+                    width: 32,
+                    height: 32,
+                  )
                 : const Row(
                     children: [
                       Icon(Icons.star, color: HopColors.accent, size: 26),
@@ -189,7 +227,7 @@ class _NavItem extends StatelessWidget {
       borderRadius: BorderRadius.circular(10),
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
-        hoverColor: HopColors.cardHover,
+        hoverColor: HopColors.surface2,
         focusColor: HopColors.accent.withValues(alpha: 0.18),
         onTap: onTap,
         child: Tooltip(

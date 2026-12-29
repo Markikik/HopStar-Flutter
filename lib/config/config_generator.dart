@@ -1,0 +1,468 @@
+import '../models/profile.dart';
+
+/// 配置生成第一版（资料包第 3 节口径）。
+///
+/// 双核心现状：Xray 主力，sing-box v1.14.10 侧车负责 AnyTLS/TUIC，
+/// 含 AnyTLS/TUIC 整链走 sing-box detour。Windows 双核心外部进程还是
+/// sing-box 单核心，第一里程碑实测对照定，本版两种生成都提供。
+///
+/// 【未核实】本地入站端口、内置规则集文件与 geo 数据来源、节点域名
+/// 五端点 DoH 竞速与旧缓存兜底（属核心编排层）资料包未给数值，
+/// 本版用占位常量并标注，拿到口径后替换。
+
+/// 规则模式：绕过大陆 / 全局 / 直连。
+enum RouteMode {
+  bypass('绕过大陆'),
+  global('全局'),
+  direct('直连');
+
+  const RouteMode(this.label);
+  final String label;
+}
+
+/// 配置生成错误：缺成员、不支持类型/传输等须指明名称，不静默少跳。
+class ConfigException implements Exception {
+  ConfigException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+/// 【未核实】本地入站端口占位，待核心编排口径确认。
+abstract final class LocalPorts {
+  static const socks = 10808;
+  static const http = 10809;
+}
+
+/// 节点域名解析五端点（IP 直连 DoH，无明文回退）。
+const nodeDomainDohEndpoints = [
+  'https://223.5.5.5/dns-query', // Ali
+  'https://223.6.6.6/dns-query', // Ali
+  'https://120.53.53.53/dns-query', // DNSPod
+  'https://1.1.1.1/dns-query', // Cloudflare
+  'https://8.8.8.8/dns-query', // Google
+];
+
+/// 解析链路成员：缺成员或主出站为空时报错指明名称。
+List<NodeProfile> resolveChainMembers(
+  ProxyChain chain,
+  Map<String, NodeProfile> nodesById,
+) {
+  if (chain.memberIds.isEmpty) {
+    throw ConfigException('链路「${chain.name}」主出站为空，无法生成配置');
+  }
+  final members = <NodeProfile>[];
+  for (final id in chain.memberIds) {
+    final node = nodesById[id];
+    if (node == null) {
+      throw ConfigException('链路「${chain.name}」成员失效：找不到节点 $id');
+    }
+    members.add(node);
+  }
+  return members;
+}
+
+/// 校验单节点可生成性：Trojan security=none 拦截，HY2 强制 TLS。
+void validateNode(NodeProfile node) {
+  if (node.type == NodeType.trojan &&
+      node.tlsSecurity.toLowerCase() == 'none') {
+    throw ConfigException('节点「${node.name}」Trojan security=none，已拦截');
+  }
+  if (node.type == NodeType.hysteria2 &&
+      node.tlsSecurity.toLowerCase() != 'tls') {
+    throw ConfigException('节点「${node.name}」Hysteria2 强制 TLS');
+  }
+}
+
+/// mux 规则：SOCKS5 落地强制关 mux；mux 只覆盖 VMess/VLESS
+/// 非 XHTTP 前置跳。
+bool muxEnabledFor(NodeProfile node, {required bool isLanding}) {
+  if (isLanding && node.isSocksLanding) return false;
+  if (node.type != NodeType.vmess && node.type != NodeType.vless) {
+    return false;
+  }
+  if (node.transport.toLowerCase() == 'xhttp') return false;
+  return true;
+}
+
+/// 生成 Xray 配置：单节点或纯 Xray 链（含 SOCKS5 落地）。
+/// 含 AnyTLS/TUIC 的链不走这里，改走 [generateSingBoxConfig]。
+Map<String, Object?> generateXrayConfig({
+  required List<NodeProfile> members,
+  required RouteMode mode,
+}) {
+  if (members.isEmpty) {
+    throw ConfigException('主出站为空，无法生成配置');
+  }
+  for (final node in members) {
+    validateNode(node);
+    if (node.type.usesSingBox) {
+      throw ConfigException(
+        '节点「${node.name}」为 ${node.type.label}，整链须走 sing-box detour',
+      );
+    }
+  }
+
+  final outbounds = <Map<String, Object?>>[];
+  for (var i = 0; i < members.length; i++) {
+    final node = members[i];
+    final isLanding = i == members.length - 1;
+    final outbound = _xrayOutbound(node, tag: 'proxy-$i');
+    if (i > 0) {
+      // 前一跳经本跳出去：detour 串跳（Xray proxySettings）。
+      outbound['proxySettings'] = {'tag': 'proxy-${i - 1}'};
+    }
+    if (muxEnabledFor(node, isLanding: isLanding)) {
+      outbound['mux'] = {'enabled': true, 'concurrency': 8};
+    }
+    outbounds.add(outbound);
+  }
+  outbounds.add({'tag': 'direct', 'protocol': 'freedom'});
+  outbounds.add({'tag': 'block', 'protocol': 'blackhole'});
+
+  return {
+    'log': {'loglevel': 'warning'},
+    'inbounds': [
+      {
+        'tag': 'socks-in',
+        'port': LocalPorts.socks,
+        'listen': '127.0.0.1',
+        'protocol': 'socks',
+        'settings': {'udp': true},
+        'sniffing': {
+          'enabled': true,
+          'destOverride': ['http', 'tls', 'quic'],
+        },
+      },
+      {
+        'tag': 'http-in',
+        'port': LocalPorts.http,
+        'listen': '127.0.0.1',
+        'protocol': 'http',
+      },
+    ],
+    'outbounds': outbounds,
+    'dns': _xrayDns(),
+    'routing': {
+      'domainStrategy': 'IPIfNonMatch',
+      'rules': _xrayRules(mode, mainTag: 'proxy-${members.length - 1}'),
+    },
+  };
+}
+
+Map<String, Object?> _xrayOutbound(NodeProfile node, {required String tag}) {
+  final server = {'address': node.address, 'port': node.port};
+  final settings = switch (node.type) {
+    NodeType.vless => {
+      'vnext': [
+        {
+          ...server,
+          'users': [
+            {'id': node.credential, 'encryption': 'none'},
+          ],
+        },
+      ],
+    },
+    NodeType.vmess => {
+      'vnext': [
+        {
+          ...server,
+          'users': [
+            {'id': node.credential, 'security': 'auto'},
+          ],
+        },
+      ],
+    },
+    NodeType.trojan => {
+      'servers': [
+        {...server, 'password': node.credential},
+      ],
+    },
+    NodeType.shadowsocks => {
+      'servers': [
+        {
+          ...server,
+          'method': (node.rawFields['method'] as String?) ?? '',
+          'password': node.credential,
+        },
+      ],
+    },
+    NodeType.socks => {
+      'servers': [
+        {
+          ...server,
+          if (node.credential.isNotEmpty)
+            'users': [
+              {
+                'user': (node.rawFields['username'] as String?) ?? '',
+                'pass': node.credential,
+              },
+            ],
+        },
+      ],
+    },
+    NodeType.http => {
+      'servers': [
+        {...server},
+      ],
+    },
+    _ => throw ConfigException(
+      '节点「${node.name}」类型 ${node.type.label} 的 Xray 生成未实现，不丢跳',
+    ),
+  };
+
+  return {
+    'tag': tag,
+    'protocol': switch (node.type) {
+      NodeType.shadowsocks => 'shadowsocks',
+      NodeType.socks => 'socks',
+      NodeType.http => 'http',
+      NodeType.vless => 'vless',
+      NodeType.vmess => 'vmess',
+      NodeType.trojan => 'trojan',
+      _ => node.type.label.toLowerCase(),
+    },
+    'settings': settings,
+    'streamSettings': _streamSettings(node),
+  };
+}
+
+Map<String, Object?> _streamSettings(NodeProfile node) {
+  final security = node.tlsSecurity.toLowerCase();
+  return {
+    'network': node.transport.toLowerCase(),
+    if (security == 'tls' || security == 'reality') 'security': security,
+    if (security == 'tls')
+      'tlsSettings': {'serverName': node.sni.isEmpty ? node.address : node.sni},
+  };
+}
+
+/// DNS：境外域名经出口 DoH、国内直连解析、Fake-IP 默认开。
+/// 节点域名五端点竞速与旧缓存兜底在核心编排层实现【未核实细节】。
+Map<String, Object?> _xrayDns() {
+  return {
+    'servers': [
+      {
+        'address': 'https://1.1.1.1/dns-query',
+        'domains': ['geosite:geolocation-!cn'],
+        'expectIPs': ['geoip:!cn'],
+      },
+      {
+        'address': 'https://223.5.5.5/dns-query',
+        'domains': ['geosite:cn'],
+        'expectIPs': ['geoip:cn'],
+        'skipFallback': true,
+      },
+      'fakedns',
+    ],
+    'fakedns': [
+      {'ipPool': '198.18.0.0/15', 'poolSize': 10000},
+    ],
+    'queryStrategy': 'UseIPv4',
+  };
+}
+
+List<Map<String, Object?>> _xrayRules(
+  RouteMode mode, {
+  required String mainTag,
+}) {
+  // 防泄露：STUN/QUIC/私有 IPv6 拦截（漏即阻断）。
+  final antiLeak = <Map<String, Object?>>[
+    {
+      'type': 'field',
+      'protocol': ['stun'],
+      'outboundTag': 'block',
+    },
+    {'type': 'field', 'network': 'udp', 'port': '443', 'outboundTag': 'block'},
+  ];
+  return switch (mode) {
+    RouteMode.direct => [
+      ...antiLeak,
+      {'type': 'field', 'network': 'tcp,udp', 'outboundTag': 'direct'},
+    ],
+    RouteMode.global => [
+      ...antiLeak,
+      {
+        'type': 'field',
+        'ip': ['geoip:private'],
+        'outboundTag': 'direct',
+      },
+      {'type': 'field', 'network': 'tcp,udp', 'outboundTag': mainTag},
+    ],
+    RouteMode.bypass => [
+      ...antiLeak,
+      {
+        'type': 'field',
+        'domain': ['geosite:category-ads-all'],
+        'outboundTag': 'block',
+      },
+      {
+        'type': 'field',
+        'domain': ['geosite:cn'],
+        'outboundTag': 'direct',
+      },
+      {
+        'type': 'field',
+        'ip': ['geoip:cn', 'geoip:private'],
+        'outboundTag': 'direct',
+      },
+      {'type': 'field', 'network': 'tcp,udp', 'outboundTag': mainTag},
+    ],
+  };
+}
+
+/// 生成 sing-box 配置：含 AnyTLS/TUIC 的整链走 detour 串跳。
+Map<String, Object?> generateSingBoxConfig({
+  required List<NodeProfile> members,
+  required RouteMode mode,
+}) {
+  if (members.isEmpty) {
+    throw ConfigException('主出站为空，无法生成配置');
+  }
+  for (final node in members) {
+    validateNode(node);
+  }
+
+  final outbounds = <Map<String, Object?>>[];
+  for (var i = 0; i < members.length; i++) {
+    final node = members[i];
+    final outbound = _singBoxOutbound(node, tag: 'proxy-$i');
+    if (i > 0) {
+      outbound['detour'] = 'proxy-${i - 1}';
+    }
+    outbounds.add(outbound);
+  }
+  outbounds.add({'type': 'direct', 'tag': 'direct'});
+  outbounds.add({'type': 'block', 'tag': 'block'});
+  outbounds.add({'type': 'dns', 'tag': 'dns-out'});
+
+  return {
+    'log': {'level': 'warn'},
+    'dns': {
+      'servers': [
+        {
+          'type': 'https',
+          'tag': 'remote-doh',
+          'server': '1.1.1.1',
+          'detour': 'proxy-${members.length - 1}',
+        },
+        {'type': 'https', 'tag': 'local-doh', 'server': '223.5.5.5'},
+        {'type': 'fakeip', 'tag': 'fakeip', 'inet4_range': '198.18.0.0/15'},
+      ],
+      'rules': [
+        {'rule_set': 'geosite-cn', 'server': 'local-doh'},
+        {
+          'query_type': ['A', 'AAAA'],
+          'server': 'fakeip',
+        },
+      ],
+      'final': 'remote-doh',
+      'strategy': 'ipv4_only',
+    },
+    'inbounds': [
+      {
+        'type': 'mixed',
+        'tag': 'mixed-in',
+        'listen': '127.0.0.1',
+        'listen_port': LocalPorts.socks,
+      },
+    ],
+    'outbounds': outbounds,
+    'route': {
+      'rules': [
+        {'protocol': 'dns', 'action': 'hijack-dns'},
+        // 防泄露：STUN/QUIC/私有 IPv6 拦截。
+        {'protocol': 'stun', 'action': 'reject'},
+        {'network': 'udp', 'port': 443, 'action': 'reject'},
+        {'ip_is_private': true, 'outbound': 'direct'},
+        if (mode == RouteMode.bypass) ...[
+          {'rule_set': 'geosite-category-ads-all', 'action': 'reject'},
+          {
+            'rule_set': ['geosite-cn', 'geoip-cn'],
+            'outbound': 'direct',
+          },
+        ],
+      ],
+      'final': mode == RouteMode.direct
+          ? 'direct'
+          : 'proxy-${members.length - 1}',
+      'auto_detect_interface': true,
+    },
+  };
+}
+
+Map<String, Object?> _singBoxOutbound(NodeProfile node, {required String tag}) {
+  final base = <String, Object?>{
+    'tag': tag,
+    'server': node.address,
+    'server_port': node.port,
+  };
+  return switch (node.type) {
+    NodeType.anytls => {
+      'type': 'anytls',
+      ...base,
+      'password': node.credential,
+      'tls': {
+        'enabled': true,
+        'server_name': node.sni.isEmpty ? node.address : node.sni,
+      },
+    },
+    NodeType.tuic => {
+      'type': 'tuic',
+      ...base,
+      'uuid': (node.rawFields['uuid'] as String?) ?? '',
+      'password': node.credential,
+      'tls': {
+        'enabled': true,
+        'server_name': node.sni.isEmpty ? node.address : node.sni,
+      },
+    },
+    NodeType.socks => {
+      'type': 'socks',
+      ...base,
+      'version': '5',
+      if ((node.rawFields['username'] as String?)?.isNotEmpty ?? false)
+        'username': node.rawFields['username'],
+      if (node.credential.isNotEmpty) 'password': node.credential,
+    },
+    NodeType.vless => {'type': 'vless', ...base, 'uuid': node.credential},
+    NodeType.vmess => {
+      'type': 'vmess',
+      ...base,
+      'uuid': node.credential,
+      'security': 'auto',
+    },
+    NodeType.trojan => {
+      'type': 'trojan',
+      ...base,
+      'password': node.credential,
+      'tls': {
+        'enabled': true,
+        'server_name': node.sni.isEmpty ? node.address : node.sni,
+      },
+    },
+    _ => throw ConfigException(
+      '节点「${node.name}」类型 ${node.type.label} 的 sing-box 生成未实现，不丢跳',
+    ),
+  };
+}
+
+/// 自定义配置防泄露注入：IPv6 关、STUN/QUIC/私有 v6 拦截，
+/// 并提示 DNS/Fake-IP/路由不保证。返回警告清单（须明确警告用户）。
+List<String> injectAntiLeakProtection(Map<String, Object?> singBoxConfig) {
+  final route = (singBoxConfig['route'] as Map?)?.cast<String, Object?>();
+  if (route != null) {
+    final rules = (route['rules'] as List?) ?? [];
+    route['rules'] = [
+      {'protocol': 'stun', 'action': 'reject'},
+      {'network': 'udp', 'port': 443, 'action': 'reject'},
+      {'ip_version': 6, 'action': 'reject'},
+      ...rules,
+    ];
+  }
+  final dns = (singBoxConfig['dns'] as Map?)?.cast<String, Object?>();
+  if (dns != null) {
+    dns['strategy'] = 'ipv4_only';
+  }
+  return const ['自定义配置已注入 IPv6 关与 STUN/QUIC/私有 IPv6 拦截，DNS/Fake-IP/路由不保证'];
+}
