@@ -52,8 +52,11 @@ Future<String> resolveNodeDomain(
     () async {
       try {
         final ip = await _dohQuery(endpoint, host, timeout: timeout);
-        cache?.entries[host] = ip;
-        if (!completer.isCompleted) completer.complete(ip);
+        // 只有竞速胜出者写缓存，慢端点后到不覆盖。
+        if (!completer.isCompleted) {
+          cache?.entries[host] = ip;
+          completer.complete(ip);
+        }
       } catch (_) {
         failures++;
         if (failures == endpoints.length && !completer.isCompleted) {
