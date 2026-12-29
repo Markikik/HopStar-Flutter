@@ -7,7 +7,9 @@ void main() {
     tester.view.physicalSize = const Size(1180, 760);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(const HopStarApp());
+    await tester.pumpWidget(
+      HopStarApp(controller: createConnectionController()),
+    );
 
     expect(find.text('未连接'), findsOneWidget);
     await tester.tap(find.text('服务器').first);
@@ -23,30 +25,31 @@ void main() {
     expect(find.textContaining('二级分类设置'), findsOneWidget);
   });
 
-  testWidgets('首页连接开关走四状态中的连接流程', (tester) async {
+  testWidgets('首页连接开关接编排：演示数据明确拒绝不假装连通', (tester) async {
     tester.view.physicalSize = const Size(1180, 760);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(const HopStarApp());
+    await tester.pumpWidget(
+      HopStarApp(controller: createConnectionController()),
+    );
 
+    expect(find.text('未连接'), findsOneWidget);
     await tester.tap(find.text('连接'));
     await tester.pump();
-    expect(find.text('连接中'), findsOneWidget);
-
-    await tester.pump(const Duration(milliseconds: 1000));
-    expect(find.textContaining('已连接'), findsOneWidget);
+    // 演示数据，不能真实连接：断链 + 明示原因，出口仍未知。
+    expect(find.text('断链'), findsOneWidget);
+    expect(find.textContaining('演示数据，不能真实连接'), findsOneWidget);
     expect(find.text('未知'), findsWidgets);
-
-    await tester.tap(find.text('断开'));
-    await tester.pump();
-    expect(find.text('未连接'), findsOneWidget);
+    expect(find.text('重试连接'), findsOneWidget);
   });
 
   testWidgets('服务器页搜索与分组筛选', (tester) async {
     tester.view.physicalSize = const Size(1180, 760);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(const HopStarApp());
+    await tester.pumpWidget(
+      HopStarApp(controller: createConnectionController()),
+    );
 
     await tester.tap(find.text('服务器').first);
     await tester.pump();

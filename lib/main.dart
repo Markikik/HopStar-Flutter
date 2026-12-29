@@ -1,6 +1,14 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'core/connection_controller.dart';
+import 'core/core_process.dart';
+import 'core/process_runner.dart';
+import 'core/system_proxy.dart';
+import 'core/system_proxy_windows.dart';
+import 'core/tray_controller.dart';
 import 'pages/home_page.dart';
 import 'pages/pending_page.dart';
 import 'pages/servers_page.dart';
@@ -8,11 +16,58 @@ import 'theme/hop_theme.dart';
 import 'widgets/badges.dart';
 
 void main() {
-  runApp(const HopStarApp());
+  WidgetsFlutterBinding.ensureInitialized();
+  final controller = createConnectionController();
+  // 启动先清理上次异常退出的系统代理残留，恢复后在首页提示。
+  controller.recoverOnStartup();
+  runApp(HopStarApp(controller: controller));
+  // 托盘与窗口闭环仅 Windows 生效【未真机验证】。
+  TrayController(
+    controller: controller,
+    onToggleConnect: () => toggleHomeConnection(controller),
+  ).init();
+}
+
+/// 数据目录：与安装目录分离，升级不丢数据。
+/// Windows %APPDATA%\\HopStar，其余平台 ~/.hopstar（开发用）。
+String hopStarDataDir() {
+  if (Platform.isWindows) {
+    final appData = Platform.environment['APPDATA'];
+    if (appData != null && appData.isNotEmpty) {
+      return '$appData\\HopStar';
+    }
+  }
+  final home = Platform.environment['HOME'] ?? '.';
+  return '$home/.hopstar';
+}
+
+ConnectionController createConnectionController() {
+  final dataDir = hopStarDataDir();
+  final exeDir = File(Platform.resolvedExecutable).parent.path;
+  final sep = Platform.pathSeparator;
+  return ConnectionController(
+    coreManager: CoreProcessManager(
+      starter: const IoProcessStarter(),
+      resolver: CoreBinaryResolver(
+        candidateDirs: ['$exeDir${sep}cores', '$dataDir${sep}cores'],
+      ),
+      configDir: '$dataDir${sep}config',
+    ),
+    proxyGuard: Platform.isWindows
+        ? SystemProxyGuard(
+            backend: WindowsRegistryProxyBackend(),
+            store: FileProxyStateStore(
+              '$dataDir${sep}system-proxy-backup.json',
+            ),
+          )
+        : null,
+  );
 }
 
 class HopStarApp extends StatelessWidget {
-  const HopStarApp({super.key});
+  const HopStarApp({super.key, required this.controller});
+
+  final ConnectionController controller;
 
   @override
   Widget build(BuildContext context) {
@@ -20,7 +75,7 @@ class HopStarApp extends StatelessWidget {
       title: 'HopStar',
       debugShowCheckedModeBanner: false,
       theme: buildHopTheme(),
-      home: const AppShell(),
+      home: AppShell(controller: controller),
     );
   }
 }
@@ -35,7 +90,9 @@ class _Destination {
 /// 四页导航壳：左导航 220、窄时 72，内容最大 1120。
 /// 四页结构首页/服务器/订阅/设置（资料包确认），细节待同状态截图并排对。
 class AppShell extends StatefulWidget {
-  const AppShell({super.key});
+  const AppShell({super.key, required this.controller});
+
+  final ConnectionController controller;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -47,7 +104,11 @@ class _AppShellState extends State<AppShell> {
   final _searchFocus = FocusNode();
 
   late final _destinations = [
-    _Destination('首页', Icons.home_outlined, HomePage()),
+    _Destination(
+      '首页',
+      Icons.home_outlined,
+      HomePage(controller: widget.controller),
+    ),
     _Destination(
       '服务器',
       Icons.dns_outlined,

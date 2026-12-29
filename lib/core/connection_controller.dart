@@ -1,0 +1,194 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+
+import '../config/config_generator.dart';
+import '../models/profile.dart';
+import '../theme/hop_theme.dart';
+import 'core_process.dart';
+import 'core_types.dart';
+import 'system_proxy.dart';
+
+/// 连接编排：核心启停 + 系统代理 + 状态上报的最小闭环。
+///
+/// 防泄露顺序（资料包口径）：
+/// - 连接：先启核心并确认本地入站端口可连，再写系统代理；
+/// - 断开：先停核心（代理指向失效端口，断网），再恢复系统代理原值；
+/// - 核心异常退出：进入断链，系统代理保持指向失效端口不恢复
+///   （断网可接受、直连泄露不可接受），用户断开或重试时才处理。
+///
+/// 无真实核心二进制或只有演示数据时明确报错，不假装连通。
+class ConnectionController extends ChangeNotifier {
+  ConnectionController({
+    required this.coreManager,
+    required this.proxyGuard,
+    this.portProbe,
+    this.topology = CoreTopology.dualCore,
+  }) {
+    coreManager.onCrash = _handleCrash;
+  }
+
+  final CoreProcessManager coreManager;
+
+  /// 非 Windows 或后端不可用时为 null：系统代理模式明确提示不支持。
+  final SystemProxyGuard? proxyGuard;
+
+  /// 本地入站端口探测注入（测试用）；默认真实 Socket 连接。
+  final Future<bool> Function(int port)? portProbe;
+
+  /// 核心形态【未定，实测对照后定】。
+  CoreTopology topology;
+
+  HopConnectionState _state = HopConnectionState.disconnected;
+  HopConnectionState get state => _state;
+
+  RouteMode routeMode = RouteMode.bypass;
+  ProxyMode proxyMode = ProxyMode.systemProxy;
+
+  String? _error;
+  String? get error => _error;
+
+  DateTime? _connectedAt;
+  DateTime? get connectedAt => _connectedAt;
+
+  CorePlan? _plan;
+  CorePlan? get plan => _plan;
+
+  /// 启动残留清理提示（恢复原值后须提示用户），UI 展示后清除。
+  String? startupNotice;
+
+  Duration get elapsed => _connectedAt == null
+      ? Duration.zero
+      : DateTime.now().difference(_connectedAt!);
+
+  void _setState(HopConnectionState state, {String? error}) {
+    _state = state;
+    _error = error;
+    notifyListeners();
+  }
+
+  void setRouteMode(RouteMode mode) {
+    routeMode = mode;
+    notifyListeners();
+  }
+
+  void setProxyMode(ProxyMode mode) {
+    proxyMode = mode;
+    notifyListeners();
+  }
+
+  /// 启动时清理上次异常退出的系统代理残留。
+  void recoverOnStartup() {
+    final guard = proxyGuard;
+    if (guard == null) return;
+    final result = guard.recoverOnStartup();
+    if (result == ProxyRecovery.restored) {
+      startupNotice = '检测到上次异常退出残留的系统代理，已恢复开启前的原值';
+      notifyListeners();
+    }
+  }
+
+  /// 连接。[members] 为选中链路成员（单节点即一个）；
+  /// [isDemoData] 为演示数据时拒绝真实连接。
+  Future<void> connect(
+    List<NodeProfile> members, {
+    bool isDemoData = false,
+  }) async {
+    if (_state == HopConnectionState.connecting ||
+        _state == HopConnectionState.connected) {
+      return;
+    }
+    if (isDemoData) {
+      _setState(HopConnectionState.broken, error: '当前是演示数据，不能真实连接；导入真实节点后重试');
+      return;
+    }
+    if (proxyMode == ProxyMode.tun) {
+      _setState(
+        HopConnectionState.broken,
+        error: 'TUN 数据面尚未接入（提权原型已备），请先用系统代理模式',
+      );
+      return;
+    }
+    if (proxyGuard == null) {
+      _setState(HopConnectionState.broken, error: '当前平台不支持系统代理模式（Windows 版功能）');
+      return;
+    }
+    _setState(HopConnectionState.connecting);
+    try {
+      final plan = buildCorePlan(
+        members: members,
+        routeMode: routeMode,
+        topology: topology,
+      );
+      _plan = plan;
+      await coreManager.start(plan);
+      final portReady = await _waitPort(LocalPorts.socks);
+      if (!portReady) {
+        await coreManager.stop();
+        _setState(
+          HopConnectionState.broken,
+          error:
+              '${plan.kind.label} 已启动但本地入站端口 ${LocalPorts.socks}'
+              '【占位未核实】未监听，已停止核心；最近输出：'
+              '${coreManager.recentOutput.take(3).join(' / ')}',
+        );
+        return;
+      }
+      // 核心确认可连后才写系统代理，避免代理指向未就绪端口。
+      proxyGuard!.enable(server: '127.0.0.1:${LocalPorts.http}');
+      _connectedAt = DateTime.now();
+      _setState(HopConnectionState.connected);
+    } on CoreBinaryMissing catch (e) {
+      _setState(HopConnectionState.broken, error: e.toString());
+    } on ConfigException catch (e) {
+      _setState(HopConnectionState.broken, error: e.message);
+    } catch (e) {
+      _setState(HopConnectionState.broken, error: '连接失败：$e');
+    }
+  }
+
+  /// 断开：先停核心，再恢复系统代理原值。
+  Future<void> disconnect() async {
+    await coreManager.stop();
+    proxyGuard?.disable();
+    _connectedAt = null;
+    _plan = null;
+    _setState(HopConnectionState.disconnected);
+  }
+
+  void _handleCrash(CoreKind kind, int exitCode, List<String> output) {
+    _connectedAt = null;
+    // 系统代理保持指向失效端口：断网可接受，恢复直连即泄露。
+    _setState(
+      HopConnectionState.broken,
+      error:
+          '${kind.label} 异常退出（退出码 $exitCode），系统代理保持指向失效端口'
+          '防止直连泄露；点断开恢复原值，或重试连接。'
+          '${output.isEmpty ? '' : '最近输出：${output.take(3).join(' / ')}'}',
+    );
+  }
+
+  Future<bool> _waitPort(int port) async {
+    final probe = portProbe ?? _socketProbe;
+    for (var i = 0; i < 20; i++) {
+      if (await probe(port)) return true;
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+    }
+    return false;
+  }
+
+  Future<bool> _socketProbe(int port) async {
+    try {
+      final socket = await Socket.connect(
+        '127.0.0.1',
+        port,
+        timeout: const Duration(milliseconds: 300),
+      );
+      socket.destroy();
+      return true;
+    } on SocketException {
+      return false;
+    }
+  }
+}
