@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../config/config_generator.dart';
+import '../core/autostart.dart';
 import '../core/connection_controller.dart';
 import '../core/core_download.dart';
 import '../probe/probe.dart';
@@ -41,6 +42,26 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _downloading = false;
   bool _checkingUpdate = false;
   String? _probeResult;
+  final _autoStart = AutoStartService();
+  AutoStartState? _autoStartState;
+
+  @override
+  void initState() {
+    super.initState();
+    // 开关读系统实际状态（注册表 Run 键），不读本地偏好。
+    _autoStartState = _autoStart.readState();
+  }
+
+  void _toggleAutoStart(bool value) {
+    try {
+      final state = value ? _autoStart.enable() : _autoStart.disable();
+      setState(() => _autoStartState = state);
+      _snack(value ? '开机自启已开启（注册表 Run 键）' : '开机自启已关闭');
+    } catch (e) {
+      setState(() => _autoStartState = _autoStart.readState());
+      _snack('开机自启操作失败：$e');
+    }
+  }
 
   void _snack(String text) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
@@ -447,12 +468,44 @@ class _SettingsPageState extends State<SettingsPage> {
         ]),
       ),
       (
+        '开机自启',
+        '',
+        _sectionContent([
+          if (_autoStartState?.status == AutoStartStatus.unsupported)
+            Text(
+              '当前平台不支持开机自启（仅 Windows 注册表 Run 键）。',
+              style: Theme.of(context).textTheme.bodySmall,
+            )
+          else ...[
+            Row(
+              children: [
+                const Expanded(child: Text('开机自启（登录后自动启动）')),
+                Switch(
+                  value:
+                      _autoStartState?.status == AutoStartStatus.enabled,
+                  onChanged: _toggleAutoStart,
+                ),
+              ],
+            ),
+            Text(
+              _autoStartState?.status == AutoStartStatus.stalePath
+                  ? '登记路径与当前程序不一致：'
+                      '${_autoStartState?.registeredPath}。'
+                      '打开开关将改指当前程序位置。'
+                  : '状态读自注册表 Run 键实际值，与系统一致；'
+                      '关闭即删除登记。',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ]),
+      ),
+      (
         '尚未接入（明示，不留假开关）',
         '',
         _sectionContent([
           Text(
-            'TUN 数据面与 WinINet 刷新已接入待真机验证、'
-            '开机自启尚未接入。单应用代理 Windows 做不到同等能力，'
+            'TUN 数据面、WinINet 刷新与开机自启已接入待真机验证。'
+            '单应用代理 Windows 做不到同等能力，'
             '列差异不做占位。UI 二级页细节待同状态截图并排审，'
             '未落地前不算 UI 全部做完。',
             style: Theme.of(context).textTheme.bodySmall,

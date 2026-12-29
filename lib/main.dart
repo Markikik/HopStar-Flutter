@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'core/autostart.dart';
 import 'core/connection_controller.dart';
 import 'core/core_process.dart';
 import 'core/process_runner.dart';
@@ -26,6 +27,12 @@ void main() {
   controller.antiLeakEnabled = appState.antiLeakEnabled;
   // 启动先清理上次异常退出的系统代理残留，恢复后在首页提示。
   controller.recoverOnStartup();
+  // 开机自启登记路径失效则自愈改指当前 exe 并提示【未真机验证】。
+  final healNotice = AutoStartService().healOnStartup();
+  if (healNotice != null) {
+    controller.startupNotice =
+        [controller.startupNotice, healNotice].whereType<String>().join('；');
+  }
   runApp(HopStarApp(controller: controller, appState: appState));
   // 托盘与窗口闭环仅 Windows 生效【未真机验证】。
   TrayController(
