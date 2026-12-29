@@ -161,7 +161,7 @@ begin
 end;
 
 { 从 system-proxy-backup.json 的一段里取字段。备份格式由应用
-  SystemProxyGuard 写：{"original":{...},"ours":{...}}，每段含
+  SystemProxyGuard 写：original 与 ours 两段，每段含
   enabled/server/override。只解析本应用写的形态，不做通用 JSON。 }
 function JsonSection(const Json, Section: String): String;
 var
