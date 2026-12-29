@@ -15,9 +15,16 @@ import '../theme/hop_theme.dart';
 /// 只替换该订阅分组，自定义与链式组合保留，失效成员明确提示；
 /// 跳过条目计数指明原因。导入落固定自定义分组。
 class SubscriptionsPage extends StatelessWidget {
-  const SubscriptionsPage({super.key, required this.appState});
+  const SubscriptionsPage({
+    super.key,
+    required this.appState,
+    this.onViewNodes,
+  });
 
   final AppState appState;
+
+  /// 查看某订阅节点：主壳切到服务器页并切到该分组。
+  final ValueChanged<Subscription>? onViewNodes;
 
   void _snack(BuildContext context, String text) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
@@ -122,11 +129,19 @@ class SubscriptionsPage extends StatelessWidget {
               userinfo: userinfo,
               enabled: sub.enabled,
               updateIntervalHours: sub.updateIntervalHours,
+              lastUpdatedAt: sub.lastUpdatedAt,
             ),
           );
         }
         final parsed = parseSubscriptionContent(body, groupId: sub.id);
         final missing = appState.applySubscriptionNodes(sub.id, parsed.nodes);
+        final current = appState.subscriptions.firstWhere(
+          (e) => e.id == sub.id,
+          orElse: () => sub,
+        );
+        appState.updateSubscription(
+          current.copyWith(lastUpdatedAt: DateTime.now()),
+        );
         if (!context.mounted) return;
         final skippedText = parsed.skippedTotal == 0
             ? ''
@@ -223,6 +238,56 @@ class SubscriptionsPage extends StatelessWidget {
     return '${v.toStringAsFixed(v >= 100 ? 0 : 1)} ${units[i]}';
   }
 
+  String _maskedUrl(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.host.isEmpty) return '***';
+    return '${uri.scheme}://${uri.host}/***';
+  }
+
+  String _dateText(DateTime? value) =>
+      value == null ? '未知' : value.toLocal().toString().split(' ').first;
+
+  Future<void> _viewNodes(BuildContext context, Subscription sub) async {
+    if (onViewNodes != null) {
+      onViewNodes!(sub);
+      return;
+    }
+    final nodes = appState.nodes.where((n) => n.groupId == sub.id).toList();
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('「${sub.name}」节点（${nodes.length}）'),
+        content: SizedBox(
+          width: 460,
+          child: nodes.isEmpty
+              ? const Text('暂无节点，更新订阅后再看。')
+              : SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final node in nodes)
+                        ListTile(
+                          dense: true,
+                          title: Text(node.name),
+                          subtitle: Text(
+                            '${node.type.label} · '
+                            '${node.regionCode.isEmpty ? '地区未知' : node.regionCode}',
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -235,34 +300,48 @@ class SubscriptionsPage extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('订阅', style: Theme.of(context).textTheme.headlineMedium),
-                  const Spacer(),
-                  OutlinedButton.icon(
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '订阅',
+                          style: Theme.of(context).textTheme.headlineMedium,
+                        ),
+                        Text(
+                          '共 ${subs.length} 个订阅 · '
+                          '${appState.nodes.length} 个节点 · '
+                          '已启用 ${subs.where((s) => s.enabled).length} 个',
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton.outlined(
+                    tooltip: '更新全部',
                     onPressed: subs.where((s) => s.enabled).isEmpty
                         ? null
                         : () async {
-                            // 并行更新已启用订阅（资料包：四路并行口径，
-                            // 本版全并行，路数上限待基线对照）。
                             await Future.wait([
                               for (final s in subs.where((s) => s.enabled))
                                 _refresh(context, s),
                             ]);
                           },
-                    icon: const Icon(Icons.refresh, size: 18),
-                    label: const Text('更新全部'),
+                    icon: const Icon(Icons.refresh, size: 19),
                   ),
                   const SizedBox(width: 8),
-                  OutlinedButton.icon(
+                  IconButton.outlined(
+                    tooltip: '导入节点',
                     onPressed: () => _import(context),
-                    icon: const Icon(Icons.content_paste, size: 18),
-                    label: const Text('导入节点'),
+                    icon: const Icon(Icons.content_paste, size: 19),
                   ),
                   const SizedBox(width: 8),
-                  FilledButton.icon(
+                  IconButton.filled(
+                    tooltip: '添加订阅',
                     onPressed: () => _edit(context),
-                    icon: const Icon(Icons.add, size: 18),
-                    label: const Text('添加订阅'),
+                    icon: const Icon(Icons.add, size: 20),
                   ),
                 ],
               ),
@@ -340,14 +419,42 @@ class SubscriptionsPage extends StatelessWidget {
                                                   .bodyLarge,
                                             ),
                                             Text(
-                                              '节点 $nodeCount 个 · '
-                                              '到期 ${sub.expireAt == null ? '未知' : sub.expireAt!.toLocal().toString().split(' ').first} · '
-                                              '定时 ${sub.updateIntervalHours == 0 ? '关' : '${sub.updateIntervalHours} 小时'}',
+                                              _maskedUrl(sub.url),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
                                               style: Theme.of(context)
                                                   .textTheme
                                                   .bodySmall,
                                             ),
+                                            const SizedBox(height: 4),
+                                            Wrap(
+                                              spacing: HopLayout.tagGap,
+                                              children: [
+                                                Chip(
+                                                  visualDensity:
+                                                      VisualDensity.compact,
+                                                  label: Text(
+                                                    '节点 $nodeCount 个',
+                                                  ),
+                                                ),
+                                                Chip(
+                                                  visualDensity:
+                                                      VisualDensity.compact,
+                                                  label: Text(
+                                                    sub.enabled ? '已启用' : '已停用',
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
                                           ],
+                                        ),
+                                      ),
+                                      IconButton(
+                                        tooltip: '编辑订阅',
+                                        onPressed: () => _edit(context, sub),
+                                        icon: const Icon(
+                                          Icons.edit_outlined,
+                                          size: 19,
                                         ),
                                       ),
                                       Switch(
@@ -401,6 +508,15 @@ class SubscriptionsPage extends StatelessWidget {
                                       ),
                                     ),
                                   ),
+                                  const SizedBox(height: 10),
+                                  Text(
+                                    '到期 ${_dateText(sub.expireAt)} · '
+                                    '上次更新 ${sub.lastUpdatedAt == null ? '未更新' : _dateText(sub.lastUpdatedAt)} · '
+                                    '定时 ${sub.updateIntervalHours == 0 ? '关' : '${sub.updateIntervalHours} 小时'}',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall,
+                                  ),
                                   const SizedBox(height: 12),
                                   Row(
                                     children: [
@@ -413,18 +529,19 @@ class SubscriptionsPage extends StatelessWidget {
                                             Icons.refresh,
                                             size: 18,
                                           ),
-                                          label: const Text('更新'),
+                                          label: const Text('更新订阅'),
                                         ),
                                       ),
                                       const SizedBox(width: HopLayout.cardGap),
                                       Expanded(
                                         child: OutlinedButton.icon(
-                                          onPressed: () => _edit(context, sub),
+                                          onPressed: () =>
+                                              _viewNodes(context, sub),
                                           icon: const Icon(
-                                            Icons.edit_outlined,
+                                            Icons.dns_outlined,
                                             size: 18,
                                           ),
-                                          label: const Text('编辑'),
+                                          label: const Text('查看节点'),
                                         ),
                                       ),
                                     ],

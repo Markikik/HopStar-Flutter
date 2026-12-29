@@ -21,29 +21,23 @@ void main() {
 
     await tester.tap(find.text('订阅').first);
     await tester.pump();
-    expect(find.text('添加订阅'), findsOneWidget);
-    expect(find.text('导入节点'), findsOneWidget);
+    expect(find.byTooltip('添加订阅'), findsOneWidget);
+    expect(find.byTooltip('导入节点'), findsOneWidget);
 
     await tester.tap(find.text('设置').first);
     await tester.pump();
     // 设置二级分类：点分类进二级页看真实内容。
-    // 设置按 Android 6 分类重组。
-    for (final title in [
-      '外观与主题',
-      '规则与核心',
-      '防泄露与探测',
-      '日志与备份',
-      '系统与自启',
-      '关于与更新',
-    ]) {
+    // 设置分类名对齐 Android 六类。
+    expect(find.text('选一个分类'), findsOneWidget);
+    for (final title in ['路由规则', '连接与分应用', 'DNS 防泄露', '界面', '高级与订阅备份', '关于']) {
       expect(find.text(title), findsOneWidget);
     }
-    await tester.tap(find.text('外观与主题'));
+    await tester.tap(find.text('界面'));
     await tester.pumpAndSettle();
     expect(find.text('主题色（只换强调色系）'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
-    await tester.tap(find.text('规则与核心'));
+    await tester.tap(find.text('高级与订阅备份'));
     await tester.pumpAndSettle();
     expect(find.text('核心二进制'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('下载并校验核心'), 200);
@@ -65,7 +59,7 @@ void main() {
     expect(find.text('断链'), findsWidgets);
     expect(find.textContaining('演示数据，不能真实连接'), findsOneWidget);
     expect(find.text('未知'), findsWidgets);
-    expect(find.text('链路已断，点电源按钮重试连接'), findsOneWidget);
+    expect(find.textContaining('链路已断，点按重试连接'), findsOneWidget);
   });
 
   testWidgets('服务器页搜索与分组筛选', (tester) async {
@@ -114,7 +108,7 @@ void main() {
     );
     await tester.tap(find.text('设置').first);
     await tester.pump();
-    await tester.tap(find.text('外观与主题'));
+    await tester.tap(find.text('界面'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('浅色'));
     await tester.pump();
@@ -164,8 +158,9 @@ void main() {
     expect(find.text('演'), findsOneWidget);
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
     expect(find.textContaining('3.5%'), findsOneWidget);
-    expect(find.widgetWithText(FilledButton, '更新'), findsOneWidget);
-    expect(find.widgetWithText(OutlinedButton, '编辑'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, '更新订阅'), findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, '查看节点'), findsOneWidget);
+    expect(find.byTooltip('编辑订阅'), findsOneWidget);
   });
 
   testWidgets('并排审回改：日志页 Logcat 与绿色导出大按钮', (tester) async {
@@ -177,12 +172,122 @@ void main() {
     );
     await tester.tap(find.text('设置').first);
     await tester.pump();
-    await tester.tap(find.text('日志与备份'));
+    await tester.tap(find.text('高级与订阅备份'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('查看日志'));
     await tester.pumpAndSettle();
     expect(find.text('Logcat'), findsOneWidget);
-    expect(find.text('导出脱敏日志'), findsOneWidget);
+    expect(find.text('导出日志到下载文件夹'), findsOneWidget);
+    expect(find.byTooltip('搜索日志'), findsOneWidget);
+    expect(find.byTooltip('复制日志'), findsOneWidget);
+    expect(find.byTooltip('清空日志'), findsOneWidget);
+    expect(find.byTooltip('刷新日志'), findsOneWidget);
     expect(find.text('导出文件夹'), findsOneWidget);
+  });
+
+  testWidgets('第二轮回改：首页副标题、计时、服务器卡与链路累计', (tester) async {
+    tester.view.physicalSize = const Size(1180, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final appState = AppState()
+      ..nodes = const [
+        NodeProfile(
+          id: 'n1',
+          type: NodeType.vless,
+          name: '香港演示节点',
+          address: 'hk.example.com',
+          port: 443,
+          groupId: 'sub-demo',
+          regionCode: 'HK',
+        ),
+        NodeProfile(
+          id: 'n2',
+          type: NodeType.socks,
+          name: '落地演示节点',
+          address: 'landing.example.com',
+          port: 1080,
+          groupId: customGroupId,
+          regionCode: 'US',
+        ),
+      ]
+      ..chains = const [
+        ProxyChain(id: 'c1', name: '演示链路', memberIds: ['n1', 'n2']),
+      ]
+      ..selectedChainId = 'c1'
+      ..nodeLatencyMs = {'n1': 86};
+    await tester.pumpWidget(
+      HopStarApp(controller: createConnectionController(), appState: appState),
+    );
+    expect(find.text('Xray 核心·链式代理'), findsOneWidget);
+    expect(find.text('--:--:--'), findsOneWidget);
+    expect(find.text('链式'), findsOneWidget);
+    expect(find.textContaining('检测时间'), findsOneWidget);
+    expect(find.textContaining('出口 IP'), findsWidgets);
+    expect(find.text('住宅 未知'), findsOneWidget);
+    expect(find.text('原生 未知'), findsOneWidget);
+    expect(find.text('纯净度 未知'), findsOneWidget);
+    expect(find.text('质量详情'), findsOneWidget);
+    expect(find.text('累计 86 ms'), findsOneWidget);
+    expect(find.text('累计延迟未知'), findsOneWidget);
+    expect(find.textContaining('最终出口：未知'), findsOneWidget);
+    expect(find.text('下载 / 上传'), findsOneWidget);
+    expect(find.text('服务状态（13 项）'), findsOneWidget);
+    expect(find.text('今日流量'), findsOneWidget);
+    expect(find.text('分组测速'), findsOneWidget);
+    expect(find.text('链式代理'), findsOneWidget);
+    expect(find.text('IP 质量'), findsOneWidget);
+  });
+
+  testWidgets('第二轮回改：服务器顺序、显示行、链式卡与底部按钮', (tester) async {
+    tester.view.physicalSize = const Size(1180, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final appState = AppState()
+      ..subscriptions = const [
+        Subscription(
+          id: 'sub-demo',
+          name: '演示订阅甲',
+          url: 'https://example.com/sub?query=demo',
+        ),
+      ]
+      ..nodes = const [
+        NodeProfile(
+          id: 'n1',
+          type: NodeType.vless,
+          name: '香港演示节点',
+          address: 'hk.example.com',
+          port: 443,
+          groupId: 'sub-demo',
+          regionCode: 'HK',
+        ),
+      ]
+      ..chains = const [
+        ProxyChain(id: 'c1', name: '演示链路', memberIds: ['n1']),
+      ]
+      ..selectedChainId = 'c1';
+    await tester.pumpWidget(
+      HopStarApp(controller: createConnectionController(), appState: appState),
+    );
+    await tester.tap(find.text('服务器').first);
+    await tester.pump();
+    expect(find.text('显示 1/1'), findsOneWidget);
+    expect(find.text('排序：默认'), findsOneWidget);
+    expect(find.byTooltip('编辑链条'), findsOneWidget);
+    expect(find.byTooltip('复制链条'), findsOneWidget);
+    expect(find.byTooltip('删除链条'), findsOneWidget);
+    expect(find.text('导入'), findsOneWidget);
+    expect(find.text('节点延迟 TCP'), findsOneWidget);
+    final searchY = tester.getTopLeft(find.byType(TextField)).dy;
+    final newChainY = tester.getTopLeft(find.text('新建链式组合')).dy;
+    expect(searchY, lessThan(newChainY));
+    await tester.tap(find.text('订阅').first);
+    await tester.pump();
+    expect(find.textContaining('共 1 个订阅'), findsOneWidget);
+    expect(find.text('https://example.com/***'), findsOneWidget);
+    expect(find.text('节点 1 个'), findsOneWidget);
+    expect(find.textContaining('上次更新 未更新'), findsOneWidget);
+    await tester.tap(find.text('查看节点'));
+    await tester.pump();
+    expect(find.text('显示 1/1'), findsOneWidget);
   });
 }

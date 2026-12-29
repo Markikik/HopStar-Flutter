@@ -117,3 +117,69 @@ class HopBackground extends StatelessWidget {
     );
   }
 }
+
+/// 地区徽标块：地球图标加地区代码的徽标形态，不只显示字母块。
+/// 地区来自节点标注；无标注明示未知，不编造国旗或出口地区。
+class RegionBadge extends StatelessWidget {
+  const RegionBadge({super.key, required this.region, this.selected = false});
+
+  final String region;
+  final bool selected;
+
+  static String codeFor(String region) {
+    final value = region.trim();
+    const names = {
+      '香港': 'HK',
+      '日本': 'JP',
+      '新加坡': 'SG',
+      '美国': 'US',
+      '台湾': 'TW',
+      '韩国': 'KR',
+      '英国': 'GB',
+      '德国': 'DE',
+      '法国': 'FR',
+      '加拿大': 'CA',
+      '澳大利亚': 'AU',
+    };
+    if (names.containsKey(value)) return names[value]!;
+    if (value.length == 2 && RegExp(r'^[A-Za-z]{2}$').hasMatch(value)) {
+      return value.toUpperCase();
+    }
+    return '未知';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final code = codeFor(region);
+    final color = selected ? HopColors.accent : HopColors.textSecondary;
+    return Semantics(
+      label: code == '未知' ? '节点地区未知' : '节点地区 $code',
+      child: Container(
+        width: HopLayout.flagBlock,
+        height: HopLayout.flagBlock,
+        decoration: BoxDecoration(
+          color: selected
+              ? HopColors.accent.withValues(alpha: 0.22)
+              : HopColors.surface3,
+          borderRadius: BorderRadius.circular(HopLayout.flagRadius),
+          border: Border.all(color: color.withValues(alpha: 0.45)),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.public, size: 15, color: color),
+            Text(
+              code,
+              style: TextStyle(
+                color: color,
+                fontSize: code == '未知' ? 9 : 10,
+                fontWeight: FontWeight.w800,
+                height: 1.05,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

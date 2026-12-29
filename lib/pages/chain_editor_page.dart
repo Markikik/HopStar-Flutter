@@ -8,10 +8,36 @@ import '../widgets/badges.dart';
 /// 链路编辑器（资料包链式组合口径）：可视化编辑
 /// （本机→各跳→互联网）、增删排序、链路增删改克隆、
 /// 成员失效明确报错指明哪一跳。细节待同状态截图并排对。
-class ChainEditorPage extends StatelessWidget {
-  const ChainEditorPage({super.key, required this.appState});
+class ChainEditorPage extends StatefulWidget {
+  const ChainEditorPage({super.key, required this.appState, this.editChainId});
 
   final AppState appState;
+
+  /// 从服务器页链式卡进入时直接打开该链条编辑弹窗。
+  final String? editChainId;
+
+  @override
+  State<ChainEditorPage> createState() => _ChainEditorPageState();
+}
+
+class _ChainEditorPageState extends State<ChainEditorPage> {
+  AppState get appState => widget.appState;
+
+  @override
+  void initState() {
+    super.initState();
+    final editChainId = widget.editChainId;
+    if (editChainId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        for (final chain in appState.chains) {
+          if (chain.id == editChainId && mounted) {
+            _editChain(context, chain);
+            break;
+          }
+        }
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -111,8 +137,7 @@ class ChainEditorPage extends StatelessWidget {
                 const Icon(Icons.arrow_forward, size: 16),
                 Chip(
                   label: Text(
-                    byId[chain.memberIds[i]]?.name ??
-                        '第 ${i + 1} 跳失效',
+                    byId[chain.memberIds[i]]?.name ?? '第 ${i + 1} 跳失效',
                   ),
                   backgroundColor: byId.containsKey(chain.memberIds[i])
                       ? null
@@ -128,9 +153,8 @@ class ChainEditorPage extends StatelessWidget {
             for (final error in errors)
               Text(
                 error,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall?.copyWith(color: HopColors.red),
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: HopColors.red),
               ),
           ],
           const SizedBox(height: 8),
@@ -194,9 +218,8 @@ class ChainEditorPage extends StatelessWidget {
   }
 
   void _snack(BuildContext context, String message) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 }
 
@@ -308,11 +331,12 @@ class _ChainEditDialogState extends State<_ChainEditDialog> {
                     dense: true,
                     leading: CircleAvatar(
                       radius: 14,
-                      child: Text('${i + 1}', style: const TextStyle(fontSize: 12)),
+                      child: Text(
+                        '${i + 1}',
+                        style: const TextStyle(fontSize: 12),
+                      ),
                     ),
-                    title: Text(
-                      _node(_memberIds[i])?.name ?? '成员失效（节点已不存在）',
-                    ),
+                    title: Text(_node(_memberIds[i])?.name ?? '成员失效（节点已不存在）'),
                     subtitle: Text(
                       _node(_memberIds[i])?.type.label ?? _memberIds[i],
                     ),
@@ -358,9 +382,8 @@ class _ChainEditDialogState extends State<_ChainEditDialog> {
                 const SizedBox(height: 8),
                 Text(
                   _error!,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodySmall?.copyWith(color: HopColors.red),
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: HopColors.red),
                 ),
               ],
             ],

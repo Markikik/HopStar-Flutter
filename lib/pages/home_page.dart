@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
@@ -7,6 +8,7 @@ import '../core/connection_controller.dart';
 import '../core/core_stats.dart';
 import '../core/core_types.dart';
 import '../core/tun_elevation.dart';
+import '../models/profile.dart';
 import '../probe/probe.dart';
 import '../state/app_state.dart';
 import '../theme/hop_theme.dart';
@@ -37,15 +39,18 @@ Future<void> toggleHomeConnection(
           // 上行 connect 空成员会报主出站为空；链路失效原因优先展示：
           controller.reportError(e.message);
         }
+      } else if (appState?.selectedNode != null) {
+        await controller.connect([appState!.selectedNode!]);
       } else {
         await controller.connect(const [], isDemoData: true);
       }
   }
 }
 
-/// 首页（并排审第一轮偏差回改）：品牌头、电源圆钮、当前服务器卡、
-/// 逐跳链路跟踪、模式分段、速率曲线、服务芯片、流量三卡、入口行；
-/// 桌面只改列数不改层级。出口/IP 质量经入口行打开。
+/// 首页（并排审第二轮偏差回改）：品牌头、状态点计时与电源圆钮、
+/// 当前服务器卡、逐跳链路跟踪、模式分段、下载/上传速率曲线、
+/// 服务状态、今日/会话流量三卡、分组测速/链式代理/IP 质量入口。
+/// 桌面只改列数，信息顺序按 Android。
 /// 连接状态来自核心编排控制器；出口与延迟测不到只显示「未知」，
 /// 不做推定展示；宽屏两列、窄屏单列。细节待同状态截图并排对。
 class HomePage extends StatefulWidget {
@@ -67,6 +72,7 @@ class _HomePageState extends State<HomePage> {
   List<ServiceResult> _services = const [];
   LatencyResult? _exitLatency;
   bool _probing = false;
+  DateTime? _probeAt;
 
   // 速率曲线历史：只记核心计数采样到的真实速率（与流量三卡同源），
   // 无采样时明示空态，不编造曲线。
@@ -100,6 +106,7 @@ class _HomePageState extends State<HomePage> {
       _exitLatency = exitLatency;
       _ipQuality = ipQuality;
       _services = services;
+      _probeAt = DateTime.now();
       _probing = false;
     });
   }
@@ -147,10 +154,20 @@ class _HomePageState extends State<HomePage> {
   }
 
   String get _elapsedText {
+    if (_state != HopConnectionState.connected) return '--:--:--';
     final elapsed = _controller.elapsed;
-    final m = elapsed.inMinutes.toString().padLeft(2, '0');
+    final h = elapsed.inHours.toString().padLeft(2, '0');
+    final m = (elapsed.inMinutes % 60).toString().padLeft(2, '0');
     final s = (elapsed.inSeconds % 60).toString().padLeft(2, '0');
-    return '$m:$s';
+    return '$h:$m:$s';
+  }
+
+  String get _currentName {
+    final appState = widget.appState;
+    return _controller.plan?.displayName ??
+        appState?.selectedChain?.name ??
+        appState?.selectedNode?.name ??
+        '尚未选择服务器';
   }
 
   Future<void> _onProxyModeSelected(ProxyMode mode) async {
@@ -207,9 +224,9 @@ class _HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) {
-    // 层级按并排审第一轮偏差清单：品牌头、电源圆钮、当前服务器卡、
-    // 逐跳链路跟踪、模式分段、速率曲线、服务芯片、流量三卡、入口行。
-    // 桌面宽屏只改列数（两列），不改层级顺序。
+    // 信息顺序按 Android：品牌头、状态计时与电源、当前服务器、
+    // 链路跟踪、模式分段、下载/上传、服务状态、流量三卡、入口卡。
+    // 桌面宽屏只改列数，左列读完再读右列，不改信息顺序。
     final sections = <Widget>[
       _brandHeader(context),
       const SizedBox(height: 20),
@@ -238,9 +255,9 @@ class _HomePageState extends State<HomePage> {
             children: sections,
           );
         }
-        // 两列：左列品牌头到模式分段，右列速率曲线到入口行，
+        // 两列：左列品牌头到链路跟踪，右列模式分段到入口卡，
         // 阅读顺序与单列一致，只改列数。
-        final split = 9; // sections 中 _modeCard 之后切分
+        final split = 7; // sections 中 _chainCard 之后切分
         return ListView(
           padding: const EdgeInsets.all(HopLayout.pagePadding),
           children: [
@@ -295,8 +312,7 @@ class _HomePageState extends State<HomePage> {
                 style: Theme.of(context).textTheme.headlineMedium,
               ),
               Text(
-                '${_state.label} · ${_controller.routeMode.label} · '
-                '${_controller.proxyMode.label}',
+                'Xray 核心·链式代理',
                 style: Theme.of(context).textTheme.titleSmall,
               ),
             ],
@@ -310,8 +326,30 @@ class _HomePageState extends State<HomePage> {
   Widget _powerSection(BuildContext context) {
     final connected = _state == HopConnectionState.connected;
     final color = _state.color;
+    final action = switch (_state) {
+      HopConnectionState.disconnected => '点按连接',
+      HopConnectionState.connecting => '正在连接，点按取消',
+      HopConnectionState.connected => '点按断开',
+      HopConnectionState.broken => '链路已断，点按重试连接',
+    };
     return Column(
       children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            StatusDot(state: _state, size: 10),
+            const SizedBox(width: 8),
+            Text(_state.label, style: Theme.of(context).textTheme.bodyMedium),
+            const SizedBox(width: 10),
+            Text(
+              _elapsedText,
+              style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
         Semantics(
           button: true,
           label: switch (_state) {
@@ -337,15 +375,10 @@ class _HomePageState extends State<HomePage> {
         ),
         const SizedBox(height: 12),
         Text(
-          connected ? '已连接 $_elapsedText' : _state.label,
+          '$action · $_currentName',
+          textAlign: TextAlign.center,
           style: Theme.of(context).textTheme.bodyLarge,
         ),
-        Text(switch (_state) {
-          HopConnectionState.disconnected => '点电源按钮连接',
-          HopConnectionState.connecting => '正在连接，点电源按钮取消',
-          HopConnectionState.connected => '点电源按钮断开',
-          HopConnectionState.broken => '链路已断，点电源按钮重试连接',
-        }, style: Theme.of(context).textTheme.bodySmall),
         if (_controller.error != null) ...[
           const SizedBox(height: 6),
           Text(
@@ -373,45 +406,172 @@ class _HomePageState extends State<HomePage> {
     final chain = appState?.selectedChain;
     final byId = {for (final n in appState?.nodes ?? const []) n.id: n};
     final members = chain == null
-        ? const []
+        ? <NodeProfile?>[
+            if (appState?.selectedNode != null) appState!.selectedNode,
+          ]
         : [for (final id in chain.memberIds) byId[id]];
-    final name =
-        _controller.plan?.displayName ??
-        chain?.name ??
-        '尚未选择服务器（演示数据，导入真实节点后可连接）';
+    final last = members.isEmpty ? null : members.last;
+    final region = last?.regionCode ?? '';
+    final exitIp = _qualityValue('ident.me');
+    final marks = _qualityMarks();
+    final probeText = _probeAt == null
+        ? '未测'
+        : '${_probeAt!.hour.toString().padLeft(2, '0')}:'
+              '${_probeAt!.minute.toString().padLeft(2, '0')}:'
+              '${_probeAt!.second.toString().padLeft(2, '0')}';
     return GlassCard(
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          StatusDot(state: _state, size: 14),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('当前服务器', style: Theme.of(context).textTheme.bodySmall),
-                const SizedBox(height: 2),
-                Text(name, style: Theme.of(context).textTheme.bodyLarge),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: HopLayout.tagGap,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              RegionBadge(region: region, selected: connectedForBadge),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (members.isEmpty)
-                      const ProtocolBadge(protocol: 'VLESS')
-                    else
-                      for (final m in members)
-                        ProtocolBadge(protocol: m?.type.label ?? '成员失效'),
-                    LatencyLabel(ms: _exitLatency?.ms),
+                    Text('当前服务器', style: Theme.of(context).textTheme.bodySmall),
+                    const SizedBox(height: 2),
                     Text(
-                      _controller.routeMode == RouteMode.direct
-                          ? '出口延迟未测（直连）'
-                          : '出口延迟（generate_204 中位数）',
-                      style: Theme.of(context).textTheme.bodySmall,
+                      _currentName,
+                      style: Theme.of(context).textTheme.bodyLarge,
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: HopLayout.tagGap,
+                      runSpacing: HopLayout.tagGap,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (chain != null) const _InfoBadge('链式'),
+                        if (members.isEmpty)
+                          const _InfoBadge('未选择')
+                        else
+                          for (final m in members)
+                            ProtocolBadge(protocol: m?.type.label ?? '成员失效'),
+                        LatencyLabel(ms: _exitLatency?.ms),
+                        Text(
+                          _controller.routeMode == RouteMode.direct
+                              ? '出口延迟未测（直连）'
+                              : '出口延迟',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
                     ),
                   ],
                 ),
-              ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          _infoRow(context, '检测时间', probeText),
+          _infoRow(
+            context,
+            '地区',
+            region.isEmpty
+                ? '未知（节点未标注，出口地区未测）'
+                : '${RegionBadge.codeFor(region)}（节点标注，出口地区未知）',
+          ),
+          _infoRow(context, '出口 IP', exitIp ?? '未知（未测）'),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: HopLayout.tagGap,
+            runSpacing: HopLayout.tagGap,
+            children: const [_InfoBadge('住宅 未知'), _InfoBadge('原生 未知')],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '纯净度 未知',
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+              ),
+              Text(
+                '无已核实评分口径，不编造分数',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: const LinearProgressIndicator(
+              value: 0,
+              minHeight: 8,
+              backgroundColor: HopColors.surface3,
+              valueColor: AlwaysStoppedAnimation(HopColors.accent),
             ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: HopLayout.tagGap,
+            runSpacing: HopLayout.tagGap,
+            children: [for (final mark in marks) _InfoBadge(mark)],
+          ),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: () => _showExitSheet(context),
+              icon: const Icon(Icons.fact_check_outlined, size: 18),
+              label: const Text('质量详情'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  bool get connectedForBadge => _state == HopConnectionState.connected;
+
+  String? _qualityValue(String name) {
+    for (final result in _ipQuality) {
+      if (result.name == name && result.value != null) return result.value;
+    }
+    return null;
+  }
+
+  List<String> _qualityMarks() {
+    if (_ipQuality.isEmpty) {
+      return const ['代理标记 未测', '机房标记 未测', '黑名单 未测'];
+    }
+    bool? proxy;
+    bool? hosting;
+    final raw = _qualityValue('ip-api.com');
+    if (raw != null) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          if (decoded['proxy'] is bool) proxy = decoded['proxy'] as bool;
+          if (decoded['hosting'] is bool) hosting = decoded['hosting'] as bool;
+        }
+      } catch (_) {
+        // 原始响应无法结构化判读时保持未知，不推定标记。
+      }
+    }
+    final spamcop = _qualityValue('spamcop.net');
+    return [
+      proxy == null ? '代理标记 未知' : (proxy ? '代理标记 有' : '代理标记 无'),
+      hosting == null ? '机房标记 未知' : (hosting ? '机房标记 有' : '机房标记 无'),
+      spamcop == null ? '黑名单 未知' : '黑名单 $spamcop',
+    ];
+  }
+
+  Widget _infoRow(BuildContext context, String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 76,
+            child: Text(label, style: Theme.of(context).textTheme.bodySmall),
+          ),
+          Expanded(
+            child: Text(value, style: Theme.of(context).textTheme.bodyMedium),
           ),
         ],
       ),
@@ -468,12 +628,29 @@ class _HomePageState extends State<HomePage> {
       return '未知';
     }
 
+    var asn = '未知';
+    final raw = fromSource('ip-api.com');
+    if (raw != '未知') {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          final parts = [
+            decoded['as'],
+            decoded['isp'],
+            decoded['org'],
+          ].whereType<String>().where((e) => e.isNotEmpty).toSet();
+          if (parts.isNotEmpty) asn = parts.join(' · ');
+        }
+      } catch (_) {
+        // 无法结构化判读时保持未知。
+      }
+    }
     final rows = [
       ('出口 IP', fromSource('ident.me')),
-      ('ASN', '未知'),
-      ('住宅 / 机房', '未知'),
-      ('原生 / 广播', '未知'),
-      ('IP 纯净度', '未知'),
+      ('ASN', asn),
+      ('住宅 / 机房', _qualityMarks()[1]),
+      ('原生 / 广播', '未知（未接入结构化判读）'),
+      ('IP 纯净度', '未知（无已核实评分口径）'),
     ];
     return GlassCard(
       radius: HopLayout.radiusStatCard,
@@ -500,7 +677,8 @@ class _HomePageState extends State<HomePage> {
 
   Widget _rateCard(BuildContext context) {
     final traffic = _controller.traffic;
-    String rate(double? v) => v == null ? '未知' : formatRate(v);
+    String rate(double? v) =>
+        v == null ? '未知 Mbps' : '${(v * 8 / 1000000).toStringAsFixed(2)} Mbps';
     return GlassCard(
       radius: HopLayout.radiusStatCard,
       child: Column(
@@ -510,18 +688,18 @@ class _HomePageState extends State<HomePage> {
             children: [
               Expanded(
                 child: Text(
-                  '实时速率',
+                  '下载 / 上传',
                   style: Theme.of(context).textTheme.labelLarge,
                 ),
               ),
               Text(
-                '上行 ${rate(traffic?.uplinkRateBps)}',
+                '上传 ${rate(traffic?.uplinkRateBps)}',
                 style: Theme.of(context).textTheme.bodySmall
                     ?.copyWith(color: HopColors.blue),
               ),
               const SizedBox(width: 12),
               Text(
-                '下行 ${rate(traffic?.downlinkRateBps)}',
+                '下载 ${rate(traffic?.downlinkRateBps)}',
                 style: Theme.of(context).textTheme.bodySmall
                     ?.copyWith(color: HopColors.accent),
               ),
@@ -551,26 +729,22 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _trafficThree(BuildContext context) {
-    // 流量三卡与速率曲线、13 服务归因同一计数源；测不到未知。
+    // 今日日累计尚未接入持久化统计，明示未知不拿会话量冒充；
+    // 会话上下行与速率曲线、13 服务归因同一计数源。
     final traffic = _controller.traffic;
     final cards = [
+      ('今日流量', '未知'),
       (
-        '实时上行',
-        traffic?.uplinkRateBps == null
+        '会话上行',
+        traffic?.sessionUplinkBytes == null
             ? '未知'
-            : formatRate(traffic!.uplinkRateBps!),
+            : formatBytes(traffic!.sessionUplinkBytes!),
       ),
       (
-        '实时下行',
-        traffic?.downlinkRateBps == null
+        '会话下行',
+        traffic?.sessionDownlinkBytes == null
             ? '未知'
-            : formatRate(traffic!.downlinkRateBps!),
-      ),
-      (
-        '会话流量',
-        traffic?.sessionTotalBytes == null
-            ? '未知'
-            : formatBytes(traffic!.sessionTotalBytes!),
+            : formatBytes(traffic!.sessionDownlinkBytes!),
       ),
     ];
     return Row(
@@ -592,6 +766,11 @@ class _HomePageState extends State<HomePage> {
                     cards[i].$2,
                     style: Theme.of(context).textTheme.bodyLarge,
                   ),
+                  if (i == 0)
+                    Text(
+                      '日累计未接入',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
                 ],
               ),
             ),
@@ -605,14 +784,43 @@ class _HomePageState extends State<HomePage> {
     final appState = widget.appState;
     final chain = appState?.selectedChain;
     final byId = {for (final n in appState?.nodes ?? const []) n.id: n};
-    final hops = chain == null
-        ? const ['本机', '演示节点 01（演示）', '互联网']
-        : [
-            '本机',
-            for (var i = 0; i < chain.memberIds.length; i++)
-              byId[chain.memberIds[i]]?.name ?? '第 ${i + 1} 跳失效',
-            '互联网',
-          ];
+    final members = chain == null
+        ? <NodeProfile?>[
+            if (appState?.selectedNode != null) appState!.selectedNode,
+          ]
+        : [for (final id in chain.memberIds) byId[id]];
+    var cumulative = 0;
+    var cumulativeKnown = true;
+    final hopRows = <(String, String)>[('本机', '累计 0 ms')];
+    if (members.isEmpty) {
+      hopRows.add(('尚未选择节点', '累计延迟未知'));
+      cumulativeKnown = false;
+    } else {
+      for (var i = 0; i < members.length; i++) {
+        final member = members[i];
+        final latency = member == null
+            ? null
+            : appState?.nodeLatencyMs[member.id];
+        if (latency == null) {
+          cumulativeKnown = false;
+        } else if (cumulativeKnown) {
+          cumulative += latency;
+        }
+        hopRows.add((
+          member?.name ?? '第 ${i + 1} 跳失效',
+          cumulativeKnown ? '累计 $cumulative ms' : '累计延迟未知',
+        ));
+      }
+    }
+    final configLine = chain == null
+        ? (members.isEmpty
+              ? '配置：尚未选择链路或单节点'
+              : '配置：单节点 · ${members.first?.type.label ?? '未知'} · '
+                    '${_controller.routeMode.label} · ${_controller.proxyMode.label}')
+        : '配置：${chain.name} · ${members.length} 跳 · '
+              '${members.map((m) => m?.type.label ?? '失效').join(' → ')} · '
+              '${_controller.routeMode.label} · ${_controller.proxyMode.label}';
+    final exitIp = _qualityValue('ident.me');
     return GlassCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -622,21 +830,57 @@ class _HomePageState extends State<HomePage> {
             style: Theme.of(context).textTheme.labelLarge,
           ),
           const SizedBox(height: HopLayout.groupTitleBottom),
-          for (var i = 0; i < hops.length; i++)
+          for (var i = 0; i < hopRows.length; i++)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 3),
               child: Row(
                 children: [
                   Icon(
-                    i == hops.length - 1 ? Icons.public : Icons.circle_outlined,
+                    i == 0 ? Icons.computer_outlined : Icons.circle_outlined,
                     size: 16,
                     color: HopColors.textSecondary,
                   ),
                   const SizedBox(width: 8),
-                  Text(hops[i], style: Theme.of(context).textTheme.bodyMedium),
+                  Expanded(
+                    child: Text(
+                      hopRows[i].$1,
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                  ),
+                  Text(
+                    hopRows[i].$2,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
                 ],
               ),
             ),
+          const Divider(height: 20),
+          Text(configLine, style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              const Icon(Icons.public, size: 16, color: HopColors.accent),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '最终出口：${exitIp ?? '未知（未测）'}',
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+              ),
+              Text(
+                _exitLatency?.ms == null
+                    ? '出口延迟未知'
+                    : '出口延迟 ${_exitLatency!.ms} ms',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '逐跳累计延迟为各跳到节点服务器 TCP 实测之和；任一跳未测，'
+            '该跳起累计显示未知。最终出口以出口探测为准，不按节点地区推定。',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
         ],
       ),
     );
@@ -651,7 +895,7 @@ class _HomePageState extends State<HomePage> {
             children: [
               Expanded(
                 child: Text(
-                  '服务检测（13 项）',
+                  '服务状态（13 项）',
                   style: Theme.of(context).textTheme.labelLarge,
                 ),
               ),
@@ -703,24 +947,40 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  Future<void> _measureGroups() async {
+    final appState = widget.appState;
+    if (appState == null || appState.nodes.isEmpty) {
+      _showMessage('分组测速：尚无真实节点，演示数据不测');
+      return;
+    }
+    _showMessage('正在分组测速 ${appState.nodes.length} 个节点…');
+    final results = await measureNodeLatencies(
+      appState.nodes,
+      dohCache: appState.dohCache,
+    );
+    appState.saveDohCache();
+    appState.recordNodeLatencies({
+      for (final e in results.entries) e.key: e.value.ms,
+    });
+    if (!mounted) return;
+    final ok = results.values.where((r) => r.measured).length;
+    _showMessage('分组测速完成：$ok/${results.length} 可达，其余不可达或未知');
+  }
+
   Widget _entryRows(BuildContext context) {
     final appState = widget.appState;
     final rows = <(IconData, String, String, VoidCallback?)>[
       (
-        Icons.public,
-        '真实出口与 IP 质量',
-        '出口 IP、12 源质量详情（实测，未测未知）',
-        () => _showExitSheet(context),
-      ),
-      (
-        Icons.radar_outlined,
-        '出口探测',
-        '出口延迟、13 服务、IP 质量串行实测',
-        _probing ? null : _runProbes,
+        Icons.speed,
+        '分组测速',
+        appState == null || appState.nodes.isEmpty
+            ? '尚无真实节点，演示数据不测'
+            : '测 ${appState.nodes.length} 个节点到服务器的 TCP 延迟',
+        _measureGroups,
       ),
       (
         Icons.link,
-        '链式组合',
+        '链式代理',
         appState?.selectedChain == null
             ? '尚未选择链路'
             : '当前：${appState!.selectedChain!.name}',
@@ -732,6 +992,12 @@ class _HomePageState extends State<HomePage> {
                   builder: (_) => ChainEditorPage(appState: appState),
                 ),
               ),
+      ),
+      (
+        Icons.fact_check_outlined,
+        'IP 质量',
+        _probeAt == null ? '出口 IP 与 12 源质量未测' : '查看 12 源质量详情',
+        () => _showExitSheet(context),
       ),
     ];
     return GlassCard(
@@ -823,6 +1089,30 @@ class _HomePageState extends State<HomePage> {
               },
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _InfoBadge extends StatelessWidget {
+  const _InfoBadge(this.label);
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: HopColors.surface3,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: HopColors.divider),
+      ),
+      child: Text(
+        label,
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+          color: HopColors.textSecondary,
+          fontWeight: FontWeight.w700,
+        ),
       ),
     );
   }

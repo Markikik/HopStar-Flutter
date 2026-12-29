@@ -40,15 +40,17 @@ class _FakeController extends ConnectionController {
   String? get error => fakeError;
 
   @override
-  Duration get elapsed =>
-      fakeState == HopConnectionState.connected
-          ? const Duration(minutes: 12, seconds: 34)
-          : Duration.zero;
+  Duration get elapsed => fakeState == HopConnectionState.connected
+      ? const Duration(minutes: 12, seconds: 34)
+      : Duration.zero;
 }
 
 /// 假数据种子：演示订阅/节点/链路/日志，地址全 example.com，
 /// 凭据为演示占位（详情页打码展示）。无真实数据。
-AppState _seeded({Brightness brightness = Brightness.dark, String accent = '祖母绿'}) {
+AppState _seeded({
+  Brightness brightness = Brightness.dark,
+  String accent = '祖母绿',
+}) {
   final state = AppState()
     ..brightness = brightness
     ..accentName = accent
@@ -62,6 +64,7 @@ AppState _seeded({Brightness brightness = Brightness.dark, String accent = '祖�
         downloadBytes: 1024 * 1024 * 1024 * 3,
         totalBytes: 1024 * 1024 * 1024 * 100,
         expireAt: DateTime(2027, 1, 31),
+        lastUpdatedAt: DateTime(2026, 12, 29),
       ),
     ]
     ..nodes = const [
@@ -127,7 +130,13 @@ Future<void> _loadFonts() async {
     '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc',
     '/tmp/hopfonts/NotoSansSC-Bold.otf',
   ];
-  for (final family in ['Segoe UI', 'Roboto', 'Microsoft YaHei UI', 'Ubuntu', 'sans-serif']) {
+  for (final family in [
+    'Segoe UI',
+    'Roboto',
+    'Microsoft YaHei UI',
+    'Ubuntu',
+    'sans-serif',
+  ]) {
     final loader = FontLoader(family);
     for (final path in [...candidates, ...boldCandidates]) {
       final file = File(path);
@@ -156,7 +165,11 @@ Widget _framed(ConnectionController controller, String key, AppState appState) {
     textDirection: TextDirection.ltr,
     child: Stack(
       children: [
-        HopStarApp(key: ValueKey(key), controller: controller, appState: appState),
+        HopStarApp(
+          key: ValueKey(key),
+          controller: controller,
+          appState: appState,
+        ),
         const Positioned(
           right: 10,
           bottom: 8,
@@ -166,7 +179,11 @@ Widget _framed(ConnectionController controller, String key, AppState appState) {
               padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               child: Text(
                 '本机渲染 · 非 Windows 真机截图 · 假数据',
-                style: TextStyle(color: Colors.white, fontSize: 12, fontFamily: 'Segoe UI'),
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 12,
+                  fontFamily: 'Segoe UI',
+                ),
               ),
             ),
           ),
@@ -212,11 +229,25 @@ void main() {
     await t.pumpAndSettle();
   }
 
-  testWidgets('全套本机渲染：首页四态/IP质量、服务器/筛选/节点/链路、订阅、设置一级与全部二级、日志、主题切换', (tester) async {
+  testWidgets('全套本机渲染：首页四态/IP质量、服务器/筛选/节点/链路、订阅、设置一级与全部二级、日志、主题切换', (
+    tester,
+  ) async {
     // 首页三态加断链（状态注入）。
-    await shoot(tester, '首页-未连接', _FakeController(HopConnectionState.disconnected));
-    await shoot(tester, '首页-连接中', _FakeController(HopConnectionState.connecting));
-    await shoot(tester, '首页-已连接', _FakeController(HopConnectionState.connected));
+    await shoot(
+      tester,
+      '首页-未连接',
+      _FakeController(HopConnectionState.disconnected),
+    );
+    await shoot(
+      tester,
+      '首页-连接中',
+      _FakeController(HopConnectionState.connecting),
+    );
+    await shoot(
+      tester,
+      '首页-已连接',
+      _FakeController(HopConnectionState.connected),
+    );
     await shoot(
       tester,
       '首页-断链',
@@ -233,7 +264,7 @@ void main() {
       act: (t) async {
         await t.drag(find.byType(ListView).first, const Offset(0, -900));
         await t.pump(const Duration(milliseconds: 600));
-        await t.tap(find.text('真实出口与 IP 质量'));
+        await t.tap(find.text('IP 质量').last);
         // 已连接计时器周期刷新，pumpAndSettle 永不静止，用固定帧。
         await t.pump(const Duration(milliseconds: 600));
       },
@@ -247,95 +278,140 @@ void main() {
     );
 
     // 服务器页与筛选。
-    await shoot(tester, '服务器页', _FakeController(HopConnectionState.disconnected),
-        act: (t) => nav(t, '服务器'));
-    await shoot(tester, '服务器页-分组筛选状态', _FakeController(HopConnectionState.disconnected),
-        act: (t) async {
-          await nav(t, '服务器');
-          await t.tap(find.text('演示订阅甲（2）').first);
-          await t.pump(const Duration(milliseconds: 300));
-        });
-    await shoot(tester, '服务器页-筛选面板', _FakeController(HopConnectionState.disconnected),
-        act: (t) async {
-          await nav(t, '服务器');
-          await t.tap(find.text('筛选'));
-          await t.pumpAndSettle();
-        });
+    await shoot(
+      tester,
+      '服务器页',
+      _FakeController(HopConnectionState.disconnected),
+      act: (t) => nav(t, '服务器'),
+    );
+    await shoot(
+      tester,
+      '服务器页-分组筛选状态',
+      _FakeController(HopConnectionState.disconnected),
+      act: (t) async {
+        await nav(t, '服务器');
+        await t.tap(find.text('演示订阅甲（2）').first);
+        await t.pump(const Duration(milliseconds: 300));
+      },
+    );
+    await shoot(
+      tester,
+      '服务器页-筛选面板',
+      _FakeController(HopConnectionState.disconnected),
+      act: (t) async {
+        await nav(t, '服务器');
+        await t.tap(find.text('筛选'));
+        await t.pumpAndSettle();
+      },
+    );
     // 节点详情与编辑（假节点，凭据打码）。
-    await shoot(tester, '节点详情页', _FakeController(HopConnectionState.disconnected),
-        act: (t) async {
-          await nav(t, '服务器');
-          await t.tap(find.byTooltip('节点详情').first);
-          await t.pumpAndSettle();
-        });
-    await shoot(tester, '节点编辑页', _FakeController(HopConnectionState.disconnected),
-        act: (t) async {
-          await nav(t, '服务器');
-          await t.tap(find.byTooltip('节点详情').first);
-          await t.pumpAndSettle();
-          await t.tap(find.byTooltip('编辑').first);
-          await t.pumpAndSettle();
-        });
+    await shoot(
+      tester,
+      '节点详情页',
+      _FakeController(HopConnectionState.disconnected),
+      act: (t) async {
+        await nav(t, '服务器');
+        await t.tap(find.byTooltip('节点详情').first);
+        await t.pumpAndSettle();
+      },
+    );
+    await shoot(
+      tester,
+      '节点编辑页',
+      _FakeController(HopConnectionState.disconnected),
+      act: (t) async {
+        await nav(t, '服务器');
+        await t.tap(find.byTooltip('节点详情').first);
+        await t.pumpAndSettle();
+        await t.tap(find.byTooltip('编辑').first);
+        await t.pumpAndSettle();
+      },
+    );
     // 链式组合列表与链编辑器弹窗。
-    await shoot(tester, '链式组合页', _FakeController(HopConnectionState.disconnected),
-        act: (t) async {
-          await nav(t, '服务器');
-          await t.tap(find.text('新建链式组合'));
-          await t.pumpAndSettle();
-        });
-    await shoot(tester, '链编辑器页', _FakeController(HopConnectionState.disconnected),
-        act: (t) async {
-          await nav(t, '服务器');
-          await t.tap(find.text('新建链式组合'));
-          await t.pumpAndSettle();
-          await t.tap(find.byTooltip('编辑').first);
-          await t.pumpAndSettle();
-        });
+    await shoot(
+      tester,
+      '链式组合页',
+      _FakeController(HopConnectionState.disconnected),
+      act: (t) async {
+        await nav(t, '服务器');
+        await t.tap(find.text('新建链式组合'));
+        await t.pumpAndSettle();
+      },
+    );
+    await shoot(
+      tester,
+      '链编辑器页',
+      _FakeController(HopConnectionState.disconnected),
+      act: (t) async {
+        await nav(t, '服务器');
+        await t.tap(find.text('新建链式组合'));
+        await t.pumpAndSettle();
+        await t.tap(find.byTooltip('编辑').first);
+        await t.pumpAndSettle();
+      },
+    );
 
     // 订阅页与添加订阅弹窗。
-    await shoot(tester, '订阅页', _FakeController(HopConnectionState.disconnected),
-        act: (t) => nav(t, '订阅'));
-    await shoot(tester, '订阅-添加订阅弹窗', _FakeController(HopConnectionState.disconnected),
-        act: (t) async {
-          await nav(t, '订阅');
-          await t.tap(find.text('添加订阅').first);
-          await t.pumpAndSettle();
-        });
+    await shoot(
+      tester,
+      '订阅页',
+      _FakeController(HopConnectionState.disconnected),
+      act: (t) => nav(t, '订阅'),
+    );
+    await shoot(
+      tester,
+      '订阅-添加订阅弹窗',
+      _FakeController(HopConnectionState.disconnected),
+      act: (t) async {
+        await nav(t, '订阅');
+        await t.tap(find.byTooltip('添加订阅'));
+        await t.pumpAndSettle();
+      },
+    );
 
     // 设置一级与全部二级。
-    await shoot(tester, '设置页', _FakeController(HopConnectionState.disconnected),
-        act: (t) => nav(t, '设置'));
-    // 设置按 Android 6 分类重组后逐分类出图。
-    for (final title in [
-      '外观与主题',
-      '规则与核心',
-      '防泄露与探测',
-      '日志与备份',
-      '系统与自启',
-      '关于与更新',
-    ]) {
-      await shoot(tester, '设置-$title二级页', _FakeController(HopConnectionState.disconnected),
-          act: (t) => settingsSub(t, title));
+    await shoot(
+      tester,
+      '设置页',
+      _FakeController(HopConnectionState.disconnected),
+      act: (t) => nav(t, '设置'),
+    );
+    // 设置分类名对齐 Android 六类后逐分类出图。
+    for (final title in ['路由规则', '连接与分应用', 'DNS 防泄露', '界面', '高级与订阅备份', '关于']) {
+      await shoot(
+        tester,
+        '设置-$title二级页',
+        _FakeController(HopConnectionState.disconnected),
+        act: (t) => settingsSub(t, title),
+      );
     }
     // 日志查看页（假日志）。
-    await shoot(tester, '日志查看页', _FakeController(HopConnectionState.disconnected),
-        act: (t) async {
-          await settingsSub(t, '日志与备份');
-          await t.tap(find.text('查看日志'));
-          await t.pumpAndSettle();
-        });
+    await shoot(
+      tester,
+      '日志查看页',
+      _FakeController(HopConnectionState.disconnected),
+      act: (t) async {
+        await settingsSub(t, '高级与订阅备份');
+        await t.tap(find.text('查看日志'));
+        await t.pumpAndSettle();
+      },
+    );
     // 主题色切换入口态：外观页选蓝加浅色。
-    await shoot(tester, '设置-外观主题色切换态', _FakeController(HopConnectionState.disconnected),
-        act: (t) async {
-          await settingsSub(t, '外观与主题');
-          await t.ensureVisible(find.text('浅色').first);
-          await t.pump(const Duration(milliseconds: 300));
-          await t.tap(find.text('浅色').first);
-          await t.pump(const Duration(milliseconds: 300));
-          await t.ensureVisible(find.text('蓝').first);
-          await t.pump(const Duration(milliseconds: 300));
-          await t.tap(find.widgetWithText(ChoiceChip, '蓝'));
-          await t.pumpAndSettle();
-        });
+    await shoot(
+      tester,
+      '设置-界面主题色切换态',
+      _FakeController(HopConnectionState.disconnected),
+      act: (t) async {
+        await settingsSub(t, '界面');
+        await t.ensureVisible(find.text('浅色').first);
+        await t.pump(const Duration(milliseconds: 300));
+        await t.tap(find.text('浅色').first);
+        await t.pump(const Duration(milliseconds: 300));
+        await t.ensureVisible(find.text('蓝').first);
+        await t.pump(const Duration(milliseconds: 300));
+        await t.tap(find.widgetWithText(ChoiceChip, '蓝'));
+        await t.pumpAndSettle();
+      },
+    );
   });
 }

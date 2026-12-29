@@ -312,6 +312,7 @@ class Subscription {
     this.downloadBytes,
     this.totalBytes,
     this.expireAt,
+    this.lastUpdatedAt,
   });
 
   final String id;
@@ -326,6 +327,10 @@ class Subscription {
   final int? totalBytes;
   final DateTime? expireAt;
 
+  /// 最近一次成功更新订阅内容的时间；从未成功更新为 null，
+  /// 界面显示「上次更新 未更新」，不拿添加时间冒充。
+  final DateTime? lastUpdatedAt;
+
   Subscription copyWith({
     String? name,
     String? url,
@@ -335,6 +340,7 @@ class Subscription {
     int? downloadBytes,
     int? totalBytes,
     DateTime? expireAt,
+    DateTime? lastUpdatedAt,
   }) => Subscription(
     id: id,
     name: name ?? this.name,
@@ -345,6 +351,7 @@ class Subscription {
     downloadBytes: downloadBytes ?? this.downloadBytes,
     totalBytes: totalBytes ?? this.totalBytes,
     expireAt: expireAt ?? this.expireAt,
+    lastUpdatedAt: lastUpdatedAt ?? this.lastUpdatedAt,
   );
 
   Map<String, Object?> toJson() => {
@@ -357,6 +364,7 @@ class Subscription {
     'downloadBytes': downloadBytes,
     'totalBytes': totalBytes,
     'expireAt': expireAt?.toIso8601String(),
+    'lastUpdatedAt': lastUpdatedAt?.toIso8601String(),
   };
 
   factory Subscription.fromJson(Map<String, Object?> json) => Subscription(
@@ -371,6 +379,9 @@ class Subscription {
     expireAt: json['expireAt'] == null
         ? null
         : DateTime.parse(json['expireAt']! as String),
+    lastUpdatedAt: json['lastUpdatedAt'] == null
+        ? null
+        : DateTime.parse(json['lastUpdatedAt']! as String),
   );
 
   /// 解析 Subscription-Userinfo 头：upload=; download=; total=; expire=。
@@ -381,6 +392,7 @@ class Subscription {
     required String userinfo,
     bool enabled = true,
     int updateIntervalHours = 0,
+    DateTime? lastUpdatedAt,
   }) {
     final fields = <String, int>{};
     for (final part in userinfo.split(';')) {
@@ -403,6 +415,7 @@ class Subscription {
       expireAt: expire == null
           ? null
           : DateTime.fromMillisecondsSinceEpoch(expire * 1000),
+      lastUpdatedAt: lastUpdatedAt,
     );
   }
 }

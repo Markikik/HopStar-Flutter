@@ -12,8 +12,9 @@ import '../state/app_state.dart';
 import 'log_page.dart';
 import '../theme/hop_theme.dart';
 
-/// 设置页按 Android 6 分类重组：外观与主题/规则与核心/防泄露与探测/
-/// 日志与备份/系统与自启/关于与更新，Windows 特有项归入对应分类。逐项真实入口：能真实做的做真实
+/// 设置页分类名对齐 Android 六类：路由规则、连接与分应用、
+/// DNS 防泄露、界面、高级与订阅备份、关于；Windows 特有项归入
+/// 对应分类，不改类名。逐项真实入口：能真实做的做真实
 /// （开关接配置生成、本地端口探测、日志脱敏导出到数据目录、
 /// 备份导出恢复、GitHub 更新检查），依赖真机或未定的明示未接入，
 /// 不留假开关。二级分类细节待同状态截图并排对。
@@ -530,27 +531,70 @@ class _SettingsPageState extends State<SettingsPage> {
         ]),
       ),
     ];
-    // 设置按 Android 6 分类重组（并排审第一轮偏差回改）；
-    // Windows 特有项归入对应分类：核心二进制归「规则与核心」，
-    // 开机自启归「系统与自启」，不单独成类、不留假开关。
-    final categories = <(String, String, List<int>)>[
-      ('外观与主题', '深浅模式、主题色', [0]),
-      ('规则与核心', '规则模式、核心二进制', [1, 2]),
-      ('防泄露与探测', '防泄露开关、探测与本地端口', [3, 4]),
-      ('日志与备份', '日志查看导出、备份恢复', [5, 6]),
-      ('系统与自启', '开机自启、尚未接入明示', [7, 8]),
-      ('关于与更新', '版本、检查更新', [9]),
+    // 分类名逐字对齐 Android 六类；Windows 特有项归类：
+    // 核心二进制/探测/日志/备份归高级与订阅备份，
+    // 开机自启与单应用差异归连接与分应用。
+    final categories = <(String, String, IconData, List<int>)>[
+      ('路由规则', '规则模式、绕过大陆与全局', Icons.route_outlined, [1]),
+      ('连接与分应用', '开机自启、单应用代理差异明示', Icons.cable_outlined, [7, 8]),
+      ('DNS 防泄露', '防泄露开关、本地 DNS 与出口端点', Icons.shield_outlined, [3, 4]),
+      ('界面', '深浅模式、主题色', Icons.palette_outlined, [0]),
+      ('高级与订阅备份', '核心二进制、日志、备份恢复', Icons.tune_outlined, [2, 5, 6]),
+      ('关于', '版本、检查更新', Icons.info_outline, [9]),
     ];
     return ListenableBuilder(
       listenable: Listenable.merge([appState, widget.controller]),
       builder: (context, _) => ListView(
         padding: const EdgeInsets.all(HopLayout.pagePadding),
         children: [
-          Text('设置', style: Theme.of(context).textTheme.headlineMedium),
+          Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: HopColors.accent.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(
+                    HopLayout.radiusIconBlock,
+                  ),
+                ),
+                child: const Icon(
+                  Icons.shield_outlined,
+                  color: HopColors.accent,
+                  size: 26,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'HopStar',
+                      style: Theme.of(context).textTheme.headlineMedium,
+                    ),
+                    Text(
+                      '选一个分类',
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
           const SizedBox(height: 16),
-          for (final (title, subtitle, indexes) in categories)
+          for (final (title, subtitle, icon, indexes) in categories)
             Card(
               child: ListTile(
+                leading: Container(
+                  width: HopLayout.flagBlock,
+                  height: HopLayout.flagBlock,
+                  decoration: BoxDecoration(
+                    color: HopColors.accent.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(HopLayout.flagRadius),
+                  ),
+                  child: Icon(icon, color: HopColors.accent, size: 20),
+                ),
                 title: Text(title),
                 subtitle: Text(subtitle),
                 trailing: const Icon(Icons.chevron_right),

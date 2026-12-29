@@ -29,6 +29,9 @@ class AppState extends ChangeNotifier {
   /// 当前选中链路 id（首页连接用）；null 表示未选链路。
   String? selectedChainId;
 
+  /// 当前选中单节点 id（未选链路时首页连接用）；链路优先。
+  String? selectedNodeId;
+
   /// 节点延迟实测结果（列表延迟，到节点服务器）：id → 毫秒，
   /// null 值表示测过但不可达；无键表示未测。只内存不落库，
   /// 过期口径待基线对照【未核实】。
@@ -64,6 +67,7 @@ class AppState extends ChangeNotifier {
   void deleteNode(String nodeId) {
     final removed = nodes.where((n) => n.id == nodeId).toList();
     nodes = nodes.where((n) => n.id != nodeId).toList();
+    if (selectedNodeId == nodeId) selectedNodeId = null;
     addLog('删除节点${removed.isEmpty ? '' : '「${removed.first.name}」'}');
     notifyListeners();
   }
@@ -129,6 +133,25 @@ class AppState extends ChangeNotifier {
       if (chain.id == selectedChainId) return chain;
     }
     return null;
+  }
+
+  NodeProfile? get selectedNode {
+    for (final node in nodes) {
+      if (node.id == selectedNodeId) return node;
+    }
+    return null;
+  }
+
+  void selectNode(String? nodeId) {
+    selectedNodeId = nodeId;
+    _save();
+    notifyListeners();
+  }
+
+  void clearLogs() {
+    logLines = [];
+    _save();
+    notifyListeners();
   }
 
   void selectChain(String? chainId) {
@@ -228,6 +251,7 @@ class AppState extends ChangeNotifier {
     'nodes': [for (final n in nodes) n.toJson()],
     'chains': [for (final c in chains) c.toJson()],
     'selectedChainId': selectedChainId,
+    'selectedNodeId': selectedNodeId,
     'exitLatencyUrl': exitLatencyUrl,
   });
 
@@ -257,6 +281,7 @@ class AppState extends ChangeNotifier {
     chains = newChains;
     antiLeakEnabled = json['antiLeakEnabled'] != false;
     selectedChainId = json['selectedChainId'] as String?;
+    selectedNodeId = json['selectedNodeId'] as String?;
     exitLatencyUrl =
         (json['exitLatencyUrl'] as String?) ?? defaultExitLatencyUrl;
     brightness = json['brightness'] == 'light'
@@ -353,6 +378,7 @@ class AppState extends ChangeNotifier {
           .toList();
       antiLeakEnabled = json['antiLeakEnabled'] != false;
       selectedChainId = json['selectedChainId'] as String?;
+      selectedNodeId = json['selectedNodeId'] as String?;
       exitLatencyUrl =
           (json['exitLatencyUrl'] as String?) ?? defaultExitLatencyUrl;
       dohCache = DohCache(
@@ -383,6 +409,7 @@ class AppState extends ChangeNotifier {
           'chains': [for (final c in chains) c.toJson()],
           'antiLeakEnabled': antiLeakEnabled,
           'selectedChainId': selectedChainId,
+          'selectedNodeId': selectedNodeId,
           'exitLatencyUrl': exitLatencyUrl,
           'dohCache': dohCache.entries,
           'logLines': logLines,

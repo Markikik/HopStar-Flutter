@@ -30,8 +30,10 @@ void main() {
   // 开机自启登记路径失效则自愈改指当前 exe 并提示【未真机验证】。
   final healNotice = AutoStartService().healOnStartup();
   if (healNotice != null) {
-    controller.startupNotice =
-        [controller.startupNotice, healNotice].whereType<String>().join('；');
+    controller.startupNotice = [
+      controller.startupNotice,
+      healNotice,
+    ].whereType<String>().join('；');
   }
   runApp(HopStarApp(controller: controller, appState: appState));
   // 托盘与窗口闭环仅 Windows 生效【未真机验证】。
@@ -124,6 +126,14 @@ class _AppShellState extends State<AppShell> {
   int _index = 0;
 
   final _searchFocus = FocusNode();
+  final _serverGroupRequest = ValueNotifier<String?>(null);
+
+  @override
+  void dispose() {
+    _searchFocus.dispose();
+    _serverGroupRequest.dispose();
+    super.dispose();
+  }
 
   late final _destinations = [
     _Destination(
@@ -134,12 +144,22 @@ class _AppShellState extends State<AppShell> {
     _Destination(
       '服务器',
       Icons.dns_outlined,
-      ServersPage(searchFocusNode: _searchFocus, appState: widget.appState),
+      ServersPage(
+        searchFocusNode: _searchFocus,
+        appState: widget.appState,
+        groupRequest: _serverGroupRequest,
+      ),
     ),
     _Destination(
       '订阅',
       Icons.rss_feed_outlined,
-      SubscriptionsPage(appState: widget.appState),
+      SubscriptionsPage(
+        appState: widget.appState,
+        onViewNodes: (sub) {
+          _serverGroupRequest.value = sub.name;
+          setState(() => _index = 1);
+        },
+      ),
     ),
     _Destination(
       '设置',
