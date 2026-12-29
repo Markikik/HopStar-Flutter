@@ -3,14 +3,17 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import 'package:flutter/services.dart';
+
+import '../import/subscription_content.dart';
 import '../models/profile.dart';
 import '../state/app_state.dart';
 import '../theme/hop_theme.dart';
 
-/// 订阅页（资料包口径）：增删改、启用停用、用量到期、更新。
-/// 真实入口：清单持久化；更新真实拉取 Subscription-Userinfo 并展示用量。
-/// 节点内容解析（分享链接/Clash YAML）尚未接入，更新时明示，
-/// 不假装节点已导入；更新不删链式/自定义的口径在模型层已备。
+/// 订阅页（资料包口径）：增删改、启用停用、用量到期、更新、导入。
+/// 更新真实拉取内容并解析落库（Clash YAML/base64/明文分享链接），
+/// 只替换该订阅分组，自定义与链式组合保留，失效成员明确提示；
+/// 跳过条目计数指明原因。导入落固定自定义分组。
 class SubscriptionsPage extends StatelessWidget {
   const SubscriptionsPage({super.key, required this.appState});
 
@@ -91,7 +94,8 @@ class SubscriptionsPage extends StatelessWidget {
     }
   }
 
-  /// 真实更新：拉取订阅头用量。内容解析未接入，明示不假装导入节点。
+  /// 真实更新：拉取内容解析落库 + 用量头。保链路：只替换本订阅
+  /// 分组，失效成员弹窗/提示指明，不静默少跳。
   Future<void> _refresh(BuildContext context, Subscription sub) async {
     _snack(context, '正在更新「${sub.name}」…');
     try {
@@ -102,7 +106,7 @@ class SubscriptionsPage extends StatelessWidget {
         request.headers.set(HttpHeaders.userAgentHeader, 'HopStar/0.1.0');
         final response = await request.close();
         final userinfo = response.headers.value('subscription-userinfo');
-        await response.drain<void>();
+        final body = await response.transform(utf8.decoder).join();
         if (response.statusCode != 200) {
           if (context.mounted) {
             _snack(context, '更新失败：HTTP ${response.statusCode}');
@@ -110,22 +114,43 @@ class SubscriptionsPage extends StatelessWidget {
           return;
         }
         if (userinfo != null) {
-          final parsed = Subscription.fromUserinfo(
-            id: sub.id,
-            name: sub.name,
-            url: sub.url,
-            userinfo: userinfo,
-            enabled: sub.enabled,
-            updateIntervalHours: sub.updateIntervalHours,
+          appState.updateSubscription(
+            Subscription.fromUserinfo(
+              id: sub.id,
+              name: sub.name,
+              url: sub.url,
+              userinfo: userinfo,
+              enabled: sub.enabled,
+              updateIntervalHours: sub.updateIntervalHours,
+            ),
           );
-          appState.updateSubscription(parsed);
         }
-        if (context.mounted) {
-          _snack(
-            context,
-            userinfo == null
-                ? '已拉取，但服务未返回用量信息；节点内容解析尚未接入'
-                : '用量已更新；节点内容解析尚未接入，未导入节点',
+        final parsed = parseSubscriptionContent(body, groupId: sub.id);
+        final missing = appState.applySubscriptionNodes(sub.id, parsed.nodes);
+        if (!context.mounted) return;
+        final skippedText = parsed.skippedTotal == 0
+            ? ''
+            : '，跳过 ${parsed.skippedTotal} 条（${parsed.skipped.entries.map((e) => '${e.key}×${e.value}').join('、')}）';
+        _snack(
+          context,
+          '「${sub.name}」已更新 ${parsed.nodes.length} 个节点$skippedText',
+        );
+        if (missing.isNotEmpty) {
+          await showDialog<void>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: const Text('链路成员失效'),
+              content: Text(
+                '更新后以下链路成员已不存在，链路组合本身未删除，'
+                '连接时会明确报错：\n${missing.join('、')}',
+              ),
+              actions: [
+                FilledButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('知道了'),
+                ),
+              ],
+            ),
           );
         }
       } finally {
@@ -133,6 +158,56 @@ class SubscriptionsPage extends StatelessWidget {
       }
     } catch (e) {
       if (context.mounted) _snack(context, '更新失败：$e');
+    }
+  }
+
+  /// 导入：剪贴板/手动粘贴，落固定自定义分组（资料包口径）。
+  /// 文件导入待文件选择器口径【未核实】，本版明示用粘贴替代。
+  Future<void> _import(BuildContext context) async {
+    final ctl = TextEditingController();
+    final clipboard = await Clipboard.getData(Clipboard.kTextPlain);
+    if (clipboard?.text != null && clipboard!.text!.contains('://')) {
+      ctl.text = clipboard.text!;
+    }
+    if (!context.mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('导入节点到自定义分组'),
+        content: SizedBox(
+          width: 520,
+          child: TextField(
+            controller: ctl,
+            maxLines: 8,
+            decoration: const InputDecoration(
+              labelText: '分享链接 / Clash YAML / base64 清单',
+              hintText: '已尝试从剪贴板带入；文件导入暂用粘贴替代',
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('导入'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    try {
+      final parsed = parseImportText(ctl.text);
+      appState.importCustomNodes(parsed.nodes);
+      _snack(
+        context,
+        '已导入 ${parsed.nodes.length} 个节点到自定义分组'
+        '${parsed.skippedTotal == 0 ? '' : '，跳过 ${parsed.skippedTotal} 条'}',
+      );
+    } catch (e) {
+      _snack(context, '导入失败：$e');
     }
   }
 
@@ -178,6 +253,12 @@ class SubscriptionsPage extends StatelessWidget {
                     label: const Text('更新全部'),
                   ),
                   const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    onPressed: () => _import(context),
+                    icon: const Icon(Icons.content_paste, size: 18),
+                    label: const Text('导入节点'),
+                  ),
+                  const SizedBox(width: 8),
                   FilledButton.icon(
                     onPressed: () => _edit(context),
                     icon: const Icon(Icons.add, size: 18),
@@ -190,8 +271,8 @@ class SubscriptionsPage extends StatelessWidget {
                 child: subs.isEmpty
                     ? Center(
                         child: Text(
-                          '暂无订阅。添加后可更新用量；节点内容解析尚未接入，'
-                          '更新不会假装导入节点。',
+                          '暂无订阅。添加后更新将解析节点内容落库；'
+                          '也可先导入节点到自定义分组。',
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                       )
@@ -223,7 +304,8 @@ class SubscriptionsPage extends StatelessWidget {
                                         ),
                                         const SizedBox(height: 4),
                                         Text(
-                                          '用量 ${_bytes(used)} / ${_bytes(sub.totalBytes)}'
+                                          '节点 ${appState.nodes.where((n) => n.groupId == sub.id).length} 个'
+                                          ' · 用量 ${_bytes(used)} / ${_bytes(sub.totalBytes)}'
                                           ' · 到期 ${sub.expireAt == null ? '未知' : sub.expireAt!.toLocal().toString().split(' ').first}'
                                           ' · 定时 ${sub.updateIntervalHours == 0 ? '关' : '${sub.updateIntervalHours} 小时'}',
                                           style: Theme.of(context)
@@ -254,8 +336,16 @@ class SubscriptionsPage extends StatelessWidget {
                                   ),
                                   IconButton(
                                     tooltip: '删除',
-                                    onPressed: () =>
-                                        appState.removeSubscription(sub.id),
+                                    onPressed: () {
+                                      final missing = appState
+                                          .removeSubscription(sub.id);
+                                      if (missing.isNotEmpty) {
+                                        _snack(
+                                          context,
+                                          '已删除订阅；链路成员失效：${missing.join('、')}',
+                                        );
+                                      }
+                                    },
                                     icon: const Icon(Icons.delete_outline),
                                   ),
                                 ],

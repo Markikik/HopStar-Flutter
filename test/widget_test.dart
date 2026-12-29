@@ -19,7 +19,7 @@ void main() {
     await tester.tap(find.text('订阅').first);
     await tester.pump();
     expect(find.text('添加订阅'), findsOneWidget);
-    expect(find.textContaining('节点内容解析尚未接入'), findsOneWidget);
+    expect(find.text('导入节点'), findsOneWidget);
 
     await tester.tap(find.text('设置').first);
     await tester.pump();

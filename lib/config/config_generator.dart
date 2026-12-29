@@ -105,6 +105,7 @@ bool muxEnabledFor(NodeProfile node, {required bool isLanding}) {
 Map<String, Object?> generateXrayConfig({
   required List<NodeProfile> members,
   required RouteMode mode,
+  bool antiLeak = true,
 }) {
   if (members.isEmpty) {
     throw ConfigException('主出站为空，无法生成配置');
@@ -171,7 +172,11 @@ Map<String, Object?> generateXrayConfig({
     'dns': _xrayDns(),
     'routing': {
       'domainStrategy': 'IPIfNonMatch',
-      'rules': _xrayRules(mode, mainTag: 'proxy-${members.length - 1}'),
+      'rules': _xrayRules(
+        mode,
+        mainTag: 'proxy-${members.length - 1}',
+        antiLeak: antiLeak,
+      ),
     },
   };
 }
@@ -284,29 +289,38 @@ Map<String, Object?> _xrayDns() {
 List<Map<String, Object?>> _xrayRules(
   RouteMode mode, {
   required String mainTag,
+  bool antiLeak = true,
 }) {
-  // 防泄露：STUN/QUIC/私有 IPv6 拦截（漏即阻断）。
-  final antiLeak = <Map<String, Object?>>[
-    // 本地 DNS 入站一律进 Xray DNS 模块，不直连系统解析。
+  // 防泄露：STUN/QUIC/私有 IPv6 拦截（漏即阻断，默认开）。
+  // 用户在设置关闭防泄露时只撤 STUN/QUIC 拦截，本地 DNS 入站
+  // 仍进 DNS 模块不直连系统解析。
+  final antiLeakRules = <Map<String, Object?>>[
     {
       'type': 'field',
       'inboundTag': ['dns-in'],
       'outboundTag': 'dns-out',
     },
-    {
-      'type': 'field',
-      'protocol': ['stun'],
-      'outboundTag': 'block',
-    },
-    {'type': 'field', 'network': 'udp', 'port': '443', 'outboundTag': 'block'},
+    if (antiLeak) ...[
+      {
+        'type': 'field',
+        'protocol': ['stun'],
+        'outboundTag': 'block',
+      },
+      {
+        'type': 'field',
+        'network': 'udp',
+        'port': '443',
+        'outboundTag': 'block',
+      },
+    ],
   ];
   return switch (mode) {
     RouteMode.direct => [
-      ...antiLeak,
+      ...antiLeakRules,
       {'type': 'field', 'network': 'tcp,udp', 'outboundTag': 'direct'},
     ],
     RouteMode.global => [
-      ...antiLeak,
+      ...antiLeakRules,
       {
         'type': 'field',
         'ip': ['geoip:private'],
@@ -315,7 +329,7 @@ List<Map<String, Object?>> _xrayRules(
       {'type': 'field', 'network': 'tcp,udp', 'outboundTag': mainTag},
     ],
     RouteMode.bypass => [
-      ...antiLeak,
+      ...antiLeakRules,
       {
         'type': 'field',
         'domain': ['geosite:category-ads-all'],
@@ -340,6 +354,7 @@ List<Map<String, Object?>> _xrayRules(
 Map<String, Object?> generateSingBoxConfig({
   required List<NodeProfile> members,
   required RouteMode mode,
+  bool antiLeak = true,
 }) {
   if (members.isEmpty) {
     throw ConfigException('主出站为空，无法生成配置');
@@ -406,9 +421,11 @@ Map<String, Object?> generateSingBoxConfig({
       'rules': [
         {'inbound': 'dns-in', 'action': 'hijack-dns'},
         {'protocol': 'dns', 'action': 'hijack-dns'},
-        // 防泄露：STUN/QUIC/私有 IPv6 拦截。
-        {'protocol': 'stun', 'action': 'reject'},
-        {'network': 'udp', 'port': 443, 'action': 'reject'},
+        // 防泄露：STUN/QUIC/私有 IPv6 拦截（默认开，设置可关）。
+        if (antiLeak) ...[
+          {'protocol': 'stun', 'action': 'reject'},
+          {'network': 'udp', 'port': 443, 'action': 'reject'},
+        ],
         {'ip_is_private': true, 'outbound': 'direct'},
         if (mode == RouteMode.bypass) ...[
           {'rule_set': 'geosite-category-ads-all', 'action': 'reject'},

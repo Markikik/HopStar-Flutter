@@ -63,6 +63,7 @@ CorePlan buildCorePlan({
   required List<NodeProfile> members,
   required RouteMode routeMode,
   required CoreTopology topology,
+  bool antiLeak = true,
 }) {
   if (members.isEmpty) {
     throw ConfigException('尚无选中节点，无法连接');
@@ -72,14 +73,22 @@ CorePlan buildCorePlan({
   if (useSingBox) {
     return CorePlan(
       kind: CoreKind.singBox,
-      config: generateSingBoxConfig(members: members, mode: routeMode),
+      config: generateSingBoxConfig(
+        members: members,
+        mode: routeMode,
+        antiLeak: antiLeak,
+      ),
       members: members,
       routeMode: routeMode,
     );
   }
   return CorePlan(
     kind: CoreKind.xray,
-    config: generateXrayConfig(members: members, mode: routeMode),
+    config: generateXrayConfig(
+      members: members,
+      mode: routeMode,
+      antiLeak: antiLeak,
+    ),
     members: members,
     routeMode: routeMode,
   );

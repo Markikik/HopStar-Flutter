@@ -51,6 +51,9 @@ class ConnectionController extends ChangeNotifier {
   RouteMode routeMode = RouteMode.bypass;
   ProxyMode proxyMode = ProxyMode.systemProxy;
 
+  /// 防泄露开关（设置页，默认开）：关则生成配置不注入 STUN/QUIC 拦截。
+  bool antiLeakEnabled = true;
+
   String? _error;
   String? get error => _error;
 
@@ -125,6 +128,7 @@ class ConnectionController extends ChangeNotifier {
         members: members,
         routeMode: routeMode,
         topology: topology,
+        antiLeak: antiLeakEnabled,
       );
       _plan = plan;
       // 端口冲突明确报错：启动核心前试占本地端口，被占即指明端口停下，
@@ -132,8 +136,7 @@ class ConnectionController extends ChangeNotifier {
       final neededPorts = <int>[
         LocalPorts.socks,
         LocalPorts.localDns,
-        if (plan.kind == CoreKind.singBox &&
-            topology == CoreTopology.dualCore)
+        if (plan.kind == CoreKind.singBox && topology == CoreTopology.dualCore)
           LocalPorts.singBoxSidecar,
       ];
       final conflicts = await (portConflictProbe ?? _bindProbe)(neededPorts);
@@ -208,10 +211,7 @@ class ConnectionController extends ChangeNotifier {
     final conflicts = <int>[];
     for (final port in ports) {
       try {
-        final server = await ServerSocket.bind(
-          LocalPorts.listenAddress,
-          port,
-        );
+        final server = await ServerSocket.bind(LocalPorts.listenAddress, port);
         await server.close();
       } on SocketException {
         conflicts.add(port);

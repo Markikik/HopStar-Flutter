@@ -23,6 +23,7 @@ void main() {
   final appState = AppState(
     storePath: '${hopStarDataDir()}${Platform.pathSeparator}app-state.json',
   )..load();
+  controller.antiLeakEnabled = appState.antiLeakEnabled;
   // 启动先清理上次异常退出的系统代理残留，恢复后在首页提示。
   controller.recoverOnStartup();
   runApp(HopStarApp(controller: controller, appState: appState));
