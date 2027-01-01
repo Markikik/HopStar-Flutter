@@ -20,28 +20,36 @@ NodeProfile wsNode(NodeType type) => NodeProfile(
 );
 
 void main() {
-  test('14 语言齐全，核心键各语言有译文，未知回退中文', () {
-    expect(appLanguages.length, 14);
+  test('安卓原件 13 语种齐全，核心键各语言有译文，未知回退中文', () {
+    expect(appLanguages.length, 13);
+    expect(
+      appLanguages.map((l) => l.code),
+      containsAll(['az', 'bn', 'bqi', 'ps', 'vi', 'pt-BR', 'pt-PT']),
+    );
+    expect(isSupportedLanguage('ja'), isFalse);
     for (final lang in appLanguages) {
       expect(tr(lang.code, 'settings'), isNotEmpty);
       expect(tr(lang.code, 'home'), isNotEmpty);
     }
     expect(tr('en', 'settings'), 'Settings');
+    expect(tr('vi', 'home'), 'Trang chủ');
+    expect(tr('pt-PT', 'settings'), 'Definições');
+    expect(tr('az', 'servers'), 'Serverlər');
     expect(tr('xx', 'settings'), '设置');
     expect(tr('en', 'unknownKey'), 'unknownKey');
   });
 
   test('语言/诊断/定时探测设置持久化进备份', () {
     final state = AppState()
-      ..setLanguage('ja')
+      ..setLanguage('vi')
       ..setDiagnosticLogEnabled(true)
       ..setAutoProbeEnabled(false);
     final restored = AppState()..restoreBackupJson(state.exportBackupJson());
-    expect(restored.languageCode, 'ja');
+    expect(restored.languageCode, 'vi');
     expect(restored.diagnosticLogEnabled, isTrue);
     expect(restored.autoProbeEnabled, isFalse);
     state.setLanguage('xx');
-    expect(state.languageCode, 'ja');
+    expect(state.languageCode, 'vi');
   });
 
   test('诊断日志开关关不记、开才记', () {
@@ -103,10 +111,7 @@ void main() {
       transportType: TransportType.fromLabel('ws'),
       tlsSecurityType: TlsSecurity.tls,
     );
-    final xray = generateXrayConfig(
-      members: [plain],
-      mode: RouteMode.global,
-    );
+    final xray = generateXrayConfig(members: [plain], mode: RouteMode.global);
     final out = (xray['outbounds'] as List).first as Map;
     expect((out['streamSettings'] as Map).containsKey('wsSettings'), isFalse);
   });
