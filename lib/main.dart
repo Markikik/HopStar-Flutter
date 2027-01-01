@@ -7,6 +7,7 @@ import 'core/autostart.dart';
 import 'core/connection_controller.dart';
 import 'core/core_process.dart';
 import 'core/process_runner.dart';
+import 'core/subscription_updater.dart';
 import 'core/system_proxy.dart';
 import 'core/system_proxy_windows.dart';
 import 'core/tray_controller.dart';
@@ -38,6 +39,11 @@ void main() {
       healNotice,
     ].whereType<String>().join('；');
   }
+  // 订阅定时更新真执行：启动查逾期，之后每分钟查到期。
+  SubscriptionScheduler(
+    appState: appState,
+    updater: SubscriptionUpdater(appState: appState),
+  ).start();
   runApp(HopStarApp(controller: controller, appState: appState));
   // 托盘与窗口闭环仅 Windows 生效【未真机验证】。
   TrayController(

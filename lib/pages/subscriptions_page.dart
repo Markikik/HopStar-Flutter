@@ -1,11 +1,11 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 
 import 'package:flutter/services.dart';
 
 import '../core/file_import.dart';
+import '../core/subscription_updater.dart';
 import '../import/subscription_content.dart';
 import '../models/profile.dart';
 import '../state/app_state.dart';
@@ -102,75 +102,34 @@ class SubscriptionsPage extends StatelessWidget {
     }
   }
 
-  /// 真实更新：拉取内容解析落库 + 用量头。保链路：只替换本订阅
-  /// 分组，失效成员弹窗/提示指明，不静默少跳。
+  /// 真实更新：与定时更新共用 SubscriptionUpdater 同一条链路。
   Future<void> _refresh(BuildContext context, Subscription sub) async {
     _snack(context, '正在更新「${sub.name}」…');
     try {
-      final client = HttpClient();
-      try {
-        final request = await client.getUrl(Uri.parse(sub.url));
-        // 内容与用量请求 UA 分开（资料包口径）；用户 UA 优先待设置项。
-        request.headers.set(HttpHeaders.userAgentHeader, 'HopStar/0.1.0');
-        final response = await request.close();
-        final userinfo = response.headers.value('subscription-userinfo');
-        final body = await response.transform(utf8.decoder).join();
-        if (response.statusCode != 200) {
-          if (context.mounted) {
-            _snack(context, '更新失败：HTTP ${response.statusCode}');
-          }
-          return;
-        }
-        if (userinfo != null) {
-          appState.updateSubscription(
-            Subscription.fromUserinfo(
-              id: sub.id,
-              name: sub.name,
-              url: sub.url,
-              userinfo: userinfo,
-              enabled: sub.enabled,
-              updateIntervalHours: sub.updateIntervalHours,
-              lastUpdatedAt: sub.lastUpdatedAt,
+      final outcome = await SubscriptionUpdater(appState: appState)
+          .refresh(sub);
+      if (!context.mounted) return;
+      final skippedText = outcome.skippedTotal == 0
+          ? ''
+          : '，跳过 ${outcome.skippedTotal} 条（${outcome.skipped.entries.map((e) => '${e.key}×${e.value}').join('、')}）';
+      _snack(context, '「${sub.name}」已更新 ${outcome.nodeCount} 个节点$skippedText');
+      if (outcome.missingMemberNames.isNotEmpty) {
+        await showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('链路成员失效'),
+            content: Text(
+              '更新后以下链路成员已不存在，链路组合本身未删除，'
+              '连接时会明确报错：\n${outcome.missingMemberNames.join('、')}',
             ),
-          );
-        }
-        final parsed = parseSubscriptionContent(body, groupId: sub.id);
-        final missing = appState.applySubscriptionNodes(sub.id, parsed.nodes);
-        final current = appState.subscriptions.firstWhere(
-          (e) => e.id == sub.id,
-          orElse: () => sub,
-        );
-        appState.updateSubscription(
-          current.copyWith(lastUpdatedAt: DateTime.now()),
-        );
-        if (!context.mounted) return;
-        final skippedText = parsed.skippedTotal == 0
-            ? ''
-            : '，跳过 ${parsed.skippedTotal} 条（${parsed.skipped.entries.map((e) => '${e.key}×${e.value}').join('、')}）';
-        _snack(
-          context,
-          '「${sub.name}」已更新 ${parsed.nodes.length} 个节点$skippedText',
-        );
-        if (missing.isNotEmpty) {
-          await showDialog<void>(
-            context: context,
-            builder: (context) => AlertDialog(
-              title: const Text('链路成员失效'),
-              content: Text(
-                '更新后以下链路成员已不存在，链路组合本身未删除，'
-                '连接时会明确报错：\n${missing.join('、')}',
+            actions: [
+              FilledButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('知道了'),
               ),
-              actions: [
-                FilledButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('知道了'),
-                ),
-              ],
-            ),
-          );
-        }
-      } finally {
-        client.close(force: true);
+            ],
+          ),
+        );
       }
     } catch (e) {
       if (context.mounted) _snack(context, '更新失败：$e');

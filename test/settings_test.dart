@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hopstar/config/config_generator.dart';
 import 'package:hopstar/models/profile.dart';
+import 'package:hopstar/core/subscription_updater.dart';
 import 'package:hopstar/state/app_state.dart';
 
 NodeProfile node({NodeType type = NodeType.vless, String transport = 'tcp'}) =>
@@ -165,6 +166,53 @@ void main() {
     expect(
       () => CustomRule.validateValue(CustomRuleType.ipCidr, '999.0.0.0/8'),
       throwsFormatException,
+    );
+  });
+
+  test('订阅定时更新：到期真拉取落库，未到期与停用不拉', () async {
+    final at = DateTime(2027, 1, 2, 12);
+    Subscription sub(
+      String id, {
+      bool enabled = true,
+      int hours = 24,
+      DateTime? last,
+    }) => Subscription(
+      id: id,
+      name: id,
+      url: 'https://example.com/$id',
+      enabled: enabled,
+      updateIntervalHours: hours,
+      lastUpdatedAt: last,
+    );
+    final state = AppState()
+      ..subscriptions = [
+        sub('due', last: at.subtract(const Duration(hours: 25))),
+        sub('fresh', last: at.subtract(const Duration(hours: 1))),
+        sub('off', enabled: false),
+        sub('never'),
+      ];
+    final fetched = <String>[];
+    final updater = SubscriptionUpdater(
+      appState: state,
+      fetcher: (s) async {
+        fetched.add(s.id);
+        return (
+          body: 'vless://uuid@example.com:443?security=tls#节点1',
+          userinfo: null,
+        );
+      },
+    );
+    final scheduler = SubscriptionScheduler(
+      appState: state,
+      updater: updater,
+      now: () => at,
+    );
+    await scheduler.checkDue();
+    expect(fetched, ['due', 'never']);
+    expect(state.nodes.where((n) => n.groupId == 'due'), hasLength(1));
+    expect(
+      state.subscriptions.firstWhere((s) => s.id == 'due').lastUpdatedAt,
+      isNotNull,
     );
   });
 }
