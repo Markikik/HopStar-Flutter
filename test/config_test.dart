@@ -59,6 +59,35 @@ void main() {
     );
   });
 
+  test('WS 传输排除 mux：VLESS/VMess 生成配置不注入 multiplex', () {
+    for (final type in [NodeType.vless, NodeType.vmess]) {
+      final wsNode = node('ws', type, transport: 'ws', tls: 'tls');
+      expect(muxEnabledFor(wsNode, isLanding: false), isFalse);
+      expect(muxEnabledFor(wsNode, isLanding: true), isFalse);
+      final config = generateXrayConfig(
+        members: [wsNode],
+        mode: RouteMode.global,
+      );
+      final outbounds = (config['outbounds']! as List).cast<Map>();
+      expect(
+        (outbounds.first['settings'] as Map).containsKey('multiplex'),
+        isFalse,
+      );
+    }
+    // 非 WS 的 VLESS 仍注入 mux，排除不扩大。
+    final tcpNode = node('tcp', NodeType.vless, tls: 'tls');
+    expect(muxEnabledFor(tcpNode, isLanding: false), isTrue);
+    final tcpConfig = generateXrayConfig(
+      members: [tcpNode],
+      mode: RouteMode.global,
+    );
+    final tcpOutbounds = (tcpConfig['outbounds']! as List).cast<Map>();
+    expect(
+      (tcpOutbounds.first['settings'] as Map).containsKey('multiplex'),
+      isTrue,
+    );
+  });
+
   test('缺成员报错指明，Trojan security=none 拦截', () {
     const chain = ProxyChain(id: 'c1', name: '演示链', memberIds: ['x']);
     expect(
