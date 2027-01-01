@@ -93,13 +93,16 @@ class _HomePageState extends State<HomePage> {
     setState(() => _probing = true);
     // 串行探测：13 服务归因靠核心出站计数差分，并行流量会
     // 污染差分；三组仍同帧落界面，一次出结果不渐进。
+    final socksPort = widget.appState?.ports.socks ?? LocalPorts.socks;
     final exitLatency = await measureExitLatency204(
       url: widget.appState?.exitLatencyUrl ?? defaultExitLatencyUrl,
+      socksPort: socksPort,
     );
     final ipQuality = await probeIpQuality(ipQualitySources);
     final services = await probeServices(
       serviceChecks,
       outboundCounter: _controller.outboundTrafficTotal,
+      socksPort: socksPort,
     );
     if (!mounted) return;
     setState(() {

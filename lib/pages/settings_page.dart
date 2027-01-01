@@ -7,6 +7,8 @@ import '../config/config_generator.dart';
 import '../core/autostart.dart';
 import '../core/connection_controller.dart';
 import '../core/core_download.dart';
+import '../core/file_import.dart';
+import '../models/profile.dart';
 import '../probe/probe.dart';
 import '../state/app_state.dart';
 import 'log_page.dart';
@@ -67,6 +69,101 @@ class _SettingsPageState extends State<SettingsPage> {
   void _snack(String text) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
+  void _syncOptions() {
+    widget.controller.configOptions = widget.appState.configOptions;
+    widget.controller.antiLeakEnabled = widget.appState.antiLeakEnabled;
+    widget.controller.routeMode = widget.appState.routeMode;
+  }
+
+  Future<void> _editCustomRule([CustomRule? existing]) async {
+    var type = existing?.type ?? CustomRuleType.domainSuffix;
+    var action = existing?.action ?? CustomRuleAction.proxy;
+    final ctl = TextEditingController(text: existing?.value ?? '');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setLocal) => AlertDialog(
+          title: Text(existing == null ? '新增自定义规则' : '编辑自定义规则'),
+          content: SizedBox(
+            width: 460,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<CustomRuleType>(
+                  initialValue: type,
+                  decoration: const InputDecoration(labelText: '类型'),
+                  items: [
+                    for (final t in CustomRuleType.values)
+                      DropdownMenuItem(value: t, child: Text(t.label)),
+                  ],
+                  onChanged: (v) => setLocal(() => type = v ?? type),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: ctl,
+                  decoration: const InputDecoration(
+                    labelText: '内容（域名或 IPv4 CIDR）',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<CustomRuleAction>(
+                  initialValue: action,
+                  decoration: const InputDecoration(labelText: '动作'),
+                  items: [
+                    for (final a in CustomRuleAction.values)
+                      DropdownMenuItem(value: a, child: Text(a.label)),
+                  ],
+                  onChanged: (v) => setLocal(() => action = v ?? action),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('保存'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    try {
+      widget.appState.upsertCustomRule(
+        CustomRule(
+          id: existing?.id ?? 'rule-${DateTime.now().microsecondsSinceEpoch}',
+          type: type,
+          value: ctl.text,
+          action: action,
+          enabled: existing?.enabled ?? true,
+        ),
+      );
+      _syncOptions();
+      _snack('自定义规则已保存，下次连接生效');
+    } catch (e) {
+      _snack('规则未保存：$e');
+    }
+  }
+
+  Future<void> _restoreBackupFromFile() async {
+    try {
+      final picked = await pickTextFile(
+        dialogTitle: '选择 HopStar 备份文件',
+        extensions: const ['json'],
+      );
+      if (picked == null) return;
+      widget.appState.restoreBackupJson(picked.text);
+      _syncOptions();
+      _snack('备份已从文件恢复：${picked.name}');
+    } catch (e) {
+      _snack('恢复失败，未改动现状：$e');
+    }
+  }
+
   Future<void> _downloadCores() async {
     setState(() => _downloading = true);
     try {
@@ -115,11 +212,8 @@ class _SettingsPageState extends State<SettingsPage> {
   /// generate_204 预热加三次中位数，节点延迟经五端点 DoH 竞速。
   Future<void> _probeLocalPorts() async {
     final results = <String>[];
-    for (final port in [
-      LocalPorts.socks,
-      LocalPorts.localDns,
-      LocalPorts.singBoxSidecar,
-    ]) {
+    final ports = widget.appState.ports;
+    for (final port in [ports.socks, ports.localDns, ports.singBoxSidecar]) {
       var open = false;
       try {
         final socket = await Socket.connect(
@@ -225,7 +319,7 @@ class _SettingsPageState extends State<SettingsPage> {
     if (ok != true) return;
     try {
       widget.appState.restoreBackupJson(ctl.text);
-      widget.controller.antiLeakEnabled = widget.appState.antiLeakEnabled;
+      _syncOptions();
       _snack('备份已恢复');
     } catch (e) {
       _snack('恢复失败，未改动现状：$e');
@@ -336,6 +430,83 @@ class _SettingsPageState extends State<SettingsPage> {
         ]),
       ),
       (
+        '自定义规则',
+        '',
+        _sectionContent([
+          Text(
+            '按顺序优先于内置规则集（防泄露拦截仍最优先）。'
+            '域名/域名后缀/IP 网段，走代理、直连或拦截，下次连接生效。',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 8),
+          if (appState.customRules.isEmpty)
+            Text('暂无自定义规则。', style: Theme.of(context).textTheme.bodySmall),
+          for (final rule in appState.customRules)
+            ListTile(
+              dense: true,
+              title: Text(rule.value),
+              subtitle: Text('${rule.type.label} · ${rule.action.label}'),
+              leading: Switch(
+                value: rule.enabled,
+                onChanged: (v) {
+                  appState.setCustomRuleEnabled(rule.id, v);
+                  _syncOptions();
+                },
+              ),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: '编辑规则',
+                    icon: const Icon(Icons.edit_outlined, size: 18),
+                    onPressed: () => _editCustomRule(rule),
+                  ),
+                  IconButton(
+                    tooltip: '删除规则',
+                    icon: const Icon(Icons.delete_outline, size: 18),
+                    onPressed: () {
+                      appState.deleteCustomRule(rule.id);
+                      _syncOptions();
+                    },
+                  ),
+                ],
+              ),
+            ),
+          const SizedBox(height: 8),
+          FilledButton.icon(
+            onPressed: () => _editCustomRule(),
+            icon: const Icon(Icons.add, size: 18),
+            label: const Text('新增规则'),
+          ),
+        ]),
+      ),
+      (
+        '连接高级',
+        '',
+        _sectionContent([
+          Row(
+            children: [
+              const Expanded(child: Text('mux 多路复用（手动总开关）')),
+              Switch(
+                value: appState.muxEnabled,
+                onChanged: (v) {
+                  appState.setMuxEnabled(v);
+                  _syncOptions();
+                  _snack('mux 已${v ? '开启' : '关闭'}，下次连接生效');
+                },
+              ),
+            ],
+          ),
+          Text(
+            '只覆盖 VMess/VLESS；WS、XHTTP 与 SOCKS5 落地自动排除，'
+            '手动关闭则全部不注入。',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 12),
+          _PortsEditor(appState: appState, onSaved: _syncOptions),
+        ]),
+      ),
+      (
         '核心二进制',
         '',
         _sectionContent([
@@ -373,9 +544,51 @@ class _SettingsPageState extends State<SettingsPage> {
             ],
           ),
           Text(
-            '默认开。Fake-IP、境外域名经出口加密 DNS、本地 DNS '
-            '劫持始终生效；关闭只撤 STUN/QUIC 拦截，真实出口'
-            '可能泄露，关闭须确认。',
+            '默认开。关闭只撤 STUN/QUIC 拦截，真实出口可能泄露，'
+            '关闭须确认。DNS 细项在下方单独开关。',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const Divider(height: 24),
+          Row(
+            children: [
+              const Expanded(child: Text('Fake-IP')),
+              Switch(
+                value: appState.fakeIpEnabled,
+                onChanged: (v) {
+                  appState.setFakeIpEnabled(v);
+                  _syncOptions();
+                },
+              ),
+            ],
+          ),
+          Row(
+            children: [
+              const Expanded(child: Text('加密 DNS（DoH）')),
+              Switch(
+                value: appState.dohEnabled,
+                onChanged: (v) {
+                  appState.setDohEnabled(v);
+                  _syncOptions();
+                  if (!v) _snack('已关 DoH：DNS 改明文，境外经出口、国内直连');
+                },
+              ),
+            ],
+          ),
+          Row(
+            children: [
+              const Expanded(child: Text('IPv6 解析')),
+              Switch(
+                value: appState.ipv6Enabled,
+                onChanged: (v) {
+                  appState.setIpv6Enabled(v);
+                  _syncOptions();
+                },
+              ),
+            ],
+          ),
+          Text(
+            '关 DoH 后 DNS 明文传输，可能被运营商或出口侧看到查询域名。'
+            'IPv6 默认关防泄露，开启后解析返回 IPv6 结果。均下次连接生效。',
             style: Theme.of(context).textTheme.bodySmall,
           ),
         ]),
@@ -385,9 +598,10 @@ class _SettingsPageState extends State<SettingsPage> {
         '',
         _sectionContent([
           Text(
-            '本地入站端口：SOCKS ${LocalPorts.socks}、本地 DNS '
-            '${LocalPorts.localDns}、sing-box 侧车 '
-            '${LocalPorts.singBoxSidecar}（只监听本机）。'
+            '本地入站端口：SOCKS ${appState.ports.socks}、本地 DNS '
+            '${appState.ports.localDns}、sing-box 侧车 '
+            '${appState.ports.singBoxSidecar}、统计 '
+            '${appState.ports.statsApi}（只监听本机，连接高级里可改）。'
             '出口延迟经本地 SOCKS 的 HTTPS 全程 generate_204：'
             '一次预热丢弃、三次串行复用连接取中位数，'
             '直连模式不测；节点延迟到节点服务器，域名五端点 '
@@ -411,7 +625,7 @@ class _SettingsPageState extends State<SettingsPage> {
         '',
         _sectionContent([
           Text(
-            '日志保留最近 500 条，查看与导出均脱敏（凭据/订阅参数/'
+            '日志保留最近 7 天，查看与导出均脱敏（凭据/订阅参数/'
             'UUID 抹掉），可导出到明确文件夹。',
             style: Theme.of(context).textTheme.bodySmall,
           ),
@@ -462,7 +676,13 @@ class _SettingsPageState extends State<SettingsPage> {
               OutlinedButton.icon(
                 onPressed: _restoreBackup,
                 icon: const Icon(Icons.restore_outlined, size: 18),
-                label: const Text('恢复备份'),
+                label: const Text('粘贴恢复'),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: _restoreBackupFromFile,
+                icon: const Icon(Icons.folder_open_outlined, size: 18),
+                label: const Text('从文件恢复'),
               ),
             ],
           ),
@@ -535,12 +755,12 @@ class _SettingsPageState extends State<SettingsPage> {
     // 核心二进制/探测/日志/备份归高级与订阅备份，
     // 开机自启与单应用差异归连接与分应用。
     final categories = <(String, String, IconData, List<int>)>[
-      ('路由规则', '规则模式、绕过大陆与全局', Icons.route_outlined, [1]),
-      ('连接与分应用', '开机自启、单应用代理差异明示', Icons.cable_outlined, [7, 8]),
-      ('DNS 防泄露', '防泄露开关、本地 DNS 与出口端点', Icons.shield_outlined, [3, 4]),
+      ('路由规则', '规则模式、自定义规则', Icons.route_outlined, [1, 2]),
+      ('连接与分应用', 'mux、本地端口、开机自启', Icons.cable_outlined, [3, 9, 10]),
+      ('DNS 防泄露', '防泄露、Fake-IP、DoH、IPv6', Icons.shield_outlined, [5, 6]),
       ('界面', '深浅模式、主题色', Icons.palette_outlined, [0]),
-      ('高级与订阅备份', '核心二进制、日志、备份恢复', Icons.tune_outlined, [2, 5, 6]),
-      ('关于', '版本、检查更新', Icons.info_outline, [9]),
+      ('高级与订阅备份', '核心二进制、日志、备份恢复', Icons.tune_outlined, [4, 7, 8]),
+      ('关于', '版本、检查更新', Icons.info_outline, [11]),
     ];
     return ListenableBuilder(
       listenable: Listenable.merge([appState, widget.controller]),
@@ -681,6 +901,105 @@ class _ExitLatencyUrlFieldState extends State<_ExitLatencyUrlField> {
           },
           child: const Text('保存'),
         ),
+      ],
+    );
+  }
+}
+
+/// 本地端口编辑：四端口校验后保存，下次连接生效。
+class _PortsEditor extends StatefulWidget {
+  const _PortsEditor({required this.appState, required this.onSaved});
+  final AppState appState;
+  final VoidCallback onSaved;
+
+  @override
+  State<_PortsEditor> createState() => _PortsEditorState();
+}
+
+class _PortsEditorState extends State<_PortsEditor> {
+  late final _socks = TextEditingController(
+    text: '${widget.appState.ports.socks}',
+  );
+  late final _dns = TextEditingController(
+    text: '${widget.appState.ports.localDns}',
+  );
+  late final _sidecar = TextEditingController(
+    text: '${widget.appState.ports.singBoxSidecar}',
+  );
+  late final _stats = TextEditingController(
+    text: '${widget.appState.ports.statsApi}',
+  );
+
+  @override
+  void dispose() {
+    _socks.dispose();
+    _dns.dispose();
+    _sidecar.dispose();
+    _stats.dispose();
+    super.dispose();
+  }
+
+  Widget _field(String label, TextEditingController ctl) => Expanded(
+    child: TextField(
+      controller: ctl,
+      keyboardType: TextInputType.number,
+      decoration: InputDecoration(labelText: label),
+    ),
+  );
+
+  void _save() {
+    int? parse(TextEditingController ctl) => int.tryParse(ctl.text.trim());
+    final socks = parse(_socks);
+    final dns = parse(_dns);
+    final sidecar = parse(_sidecar);
+    final stats = parse(_stats);
+    if (socks == null || dns == null || sidecar == null || stats == null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('端口须为数字，未保存')));
+      return;
+    }
+    try {
+      widget.appState.setPorts(
+        LocalPortConfig(
+          socks: socks,
+          localDns: dns,
+          singBoxSidecar: sidecar,
+          statsApi: stats,
+        ),
+      );
+      widget.onSaved();
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('本地端口已保存，下次连接生效')));
+    } catch (e) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('端口未保存：$e')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('本地端口（1024–65535，互不相同）'),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            _field('SOCKS', _socks),
+            const SizedBox(width: 8),
+            _field('本地 DNS', _dns),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            _field('sing-box 侧车', _sidecar),
+            const SizedBox(width: 8),
+            _field('统计接口', _stats),
+          ],
+        ),
+        const SizedBox(height: 8),
+        FilledButton(onPressed: _save, child: const Text('保存端口')),
       ],
     );
   }

@@ -22,7 +22,8 @@ void main() {
     await tester.tap(find.text('订阅').first);
     await tester.pump();
     expect(find.byTooltip('添加订阅'), findsOneWidget);
-    expect(find.byTooltip('导入节点'), findsOneWidget);
+    expect(find.byTooltip('粘贴导入节点'), findsOneWidget);
+    expect(find.byTooltip('从文件导入节点'), findsOneWidget);
 
     await tester.tap(find.text('设置').first);
     await tester.pump();

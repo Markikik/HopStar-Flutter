@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import 'package:flutter/services.dart';
 
+import '../core/file_import.dart';
 import '../import/subscription_content.dart';
 import '../models/profile.dart';
 import '../state/app_state.dart';
@@ -176,8 +177,7 @@ class SubscriptionsPage extends StatelessWidget {
     }
   }
 
-  /// 导入：剪贴板/手动粘贴，落固定自定义分组（资料包口径）。
-  /// 文件导入待文件选择器口径【未核实】，本版明示用粘贴替代。
+  /// 导入：文件选择器/剪贴板/手动粘贴，落固定自定义分组。
   Future<void> _import(BuildContext context) async {
     final ctl = TextEditingController();
     final clipboard = await Clipboard.getData(Clipboard.kTextPlain);
@@ -196,7 +196,7 @@ class SubscriptionsPage extends StatelessWidget {
             maxLines: 8,
             decoration: const InputDecoration(
               labelText: '分享链接 / Clash YAML / base64 清单',
-              hintText: '已尝试从剪贴板带入；文件导入暂用粘贴替代',
+              hintText: '已尝试从剪贴板带入；也可点导入按钮旁的文件图标选文件',
             ),
           ),
         ),
@@ -223,6 +223,24 @@ class SubscriptionsPage extends StatelessWidget {
       );
     } catch (e) {
       _snack(context, '导入失败：$e');
+    }
+  }
+
+  Future<void> _importFromFile(BuildContext context) async {
+    try {
+      final picked = await pickTextFile(
+        dialogTitle: '选择节点文件（分享链接/YAML/base64）',
+      );
+      if (picked == null || !context.mounted) return;
+      final parsed = parseImportText(picked.text);
+      appState.importCustomNodes(parsed.nodes);
+      _snack(
+        context,
+        '已从 ${picked.name} 导入 ${parsed.nodes.length} 个节点到自定义分组'
+        '${parsed.skippedTotal == 0 ? '' : '，跳过 ${parsed.skippedTotal} 条'}',
+      );
+    } catch (e) {
+      if (context.mounted) _snack(context, '文件导入失败：$e');
     }
   }
 
@@ -331,9 +349,15 @@ class SubscriptionsPage extends StatelessWidget {
                   ),
                   const SizedBox(width: 8),
                   IconButton.outlined(
-                    tooltip: '导入节点',
+                    tooltip: '粘贴导入节点',
                     onPressed: () => _import(context),
                     icon: const Icon(Icons.content_paste, size: 19),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton.outlined(
+                    tooltip: '从文件导入节点',
+                    onPressed: () => _importFromFile(context),
+                    icon: const Icon(Icons.folder_open_outlined, size: 19),
                   ),
                   const SizedBox(width: 8),
                   IconButton.filled(

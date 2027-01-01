@@ -150,7 +150,7 @@ class _LogPageState extends State<LogPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              '共 ${widget.appState.logLines.length} 条（保留最近 500 条），'
+              '共 ${widget.appState.logLines.length} 条（保留最近 7 天），'
               '展示与导出均脱敏，不记 SSID。',
               style: Theme.of(context).textTheme.bodySmall,
             ),
