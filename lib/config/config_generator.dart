@@ -169,8 +169,10 @@ void validateNode(NodeProfile node) {
 }
 
 /// mux 规则：SOCKS5 落地强制关 mux；mux 只覆盖 VMess/VLESS
-/// 非 XHTTP、非 WS 前置跳。WS 与 mux 不兼容（安卓 v0.2.3
-/// 真机 TLS+WS 连接失败，关 mux 恢复），WS 传输一律排除。
+/// 非 XHTTP、非 WS、非 HTTPUpgrade 前置跳。WS 与 mux 不兼容
+/// （安卓 v0.2.3 真机 TLS+WS 连接失败，关 mux 恢复），安卓
+/// v0.2.4 最终规则 mux/fragment 自动排除 WS 和 HTTPUpgrade
+/// 两种传输，Windows 同步排除（fragment 无注入逻辑，不涉及）。
 bool muxEnabledFor(
   NodeProfile node, {
   required bool isLanding,
@@ -182,7 +184,11 @@ bool muxEnabledFor(
     return false;
   }
   final transport = node.transport.toLowerCase();
-  if (transport == 'xhttp' || transport == 'ws') return false;
+  if (transport == 'xhttp' ||
+      transport == 'ws' ||
+      transport == 'httpupgrade') {
+    return false;
+  }
   return true;
 }
 

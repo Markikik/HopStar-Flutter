@@ -88,6 +88,26 @@ void main() {
     );
   });
 
+  test('HTTPUpgrade 传输排除 mux：VLESS/VMess 生成配置不注入 multiplex', () {
+    for (final type in [NodeType.vless, NodeType.vmess]) {
+      final huNode = node('hu', type, transport: 'httpupgrade', tls: 'tls');
+      expect(muxEnabledFor(huNode, isLanding: false), isFalse);
+      expect(muxEnabledFor(huNode, isLanding: true), isFalse);
+      final config = generateXrayConfig(
+        members: [huNode],
+        mode: RouteMode.global,
+      );
+      final outbounds = (config['outbounds']! as List).cast<Map>();
+      expect(
+        (outbounds.first['settings'] as Map).containsKey('multiplex'),
+        isFalse,
+      );
+    }
+    // 非 HTTPUpgrade 的 VLESS 仍注入 mux，排除不扩大。
+    final tcpNode = node('tcp', NodeType.vless, tls: 'tls');
+    expect(muxEnabledFor(tcpNode, isLanding: false), isTrue);
+  });
+
   test('缺成员报错指明，Trojan security=none 拦截', () {
     const chain = ProxyChain(id: 'c1', name: '演示链', memberIds: ['x']);
     expect(
