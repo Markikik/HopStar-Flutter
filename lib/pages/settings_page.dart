@@ -553,14 +553,15 @@ class _SettingsPageState extends State<SettingsPage> {
                 width: 44,
                 height: 44,
                 decoration: BoxDecoration(
-                  color: HopColors.accent.withValues(alpha: 0.16),
+                  color: Theme.of(context).colorScheme.primary
+                      .withValues(alpha: 0.16),
                   borderRadius: BorderRadius.circular(
                     HopLayout.radiusIconBlock,
                   ),
                 ),
-                child: const Icon(
+                child: Icon(
                   Icons.shield_outlined,
-                  color: HopColors.accent,
+                  color: Theme.of(context).colorScheme.primary,
                   size: 26,
                 ),
               ),
@@ -589,10 +590,15 @@ class _SettingsPageState extends State<SettingsPage> {
                   width: HopLayout.flagBlock,
                   height: HopLayout.flagBlock,
                   decoration: BoxDecoration(
-                    color: HopColors.accent.withValues(alpha: 0.14),
+                    color: Theme.of(context).colorScheme.primary
+                        .withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(HopLayout.flagRadius),
                   ),
-                  child: Icon(icon, color: HopColors.accent, size: 20),
+                  child: Icon(
+                    icon,
+                    color: Theme.of(context).colorScheme.primary,
+                    size: 20,
+                  ),
                 ),
                 title: Text(title),
                 subtitle: Text(subtitle),

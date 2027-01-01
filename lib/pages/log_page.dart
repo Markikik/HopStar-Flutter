@@ -173,7 +173,7 @@ class _LogPageState extends State<LogPage> {
               height: 52,
               child: FilledButton.icon(
                 style: FilledButton.styleFrom(
-                  backgroundColor: HopColors.accent,
+                  backgroundColor: Theme.of(context).colorScheme.primary,
                   foregroundColor: HopColors.onAccent,
                 ),
                 onPressed: _export,

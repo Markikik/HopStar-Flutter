@@ -9,7 +9,10 @@ class ProtocolBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = HopColors.protocolColor(protocol);
+    final color = HopColors.protocolColor(
+      protocol,
+      accentColor: Theme.of(context).colorScheme.primary,
+    );
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
       decoration: BoxDecoration(
@@ -42,14 +45,20 @@ class LatencyLabel extends StatelessWidget {
       constraints: const BoxConstraints(minWidth: 58),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        color: HopColors.latencyBackground(testing ? null : ms),
+        color: HopColors.latencyBackground(
+          testing ? null : ms,
+          accentColor: Theme.of(context).colorScheme.primary,
+        ),
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
         text,
         textAlign: TextAlign.center,
         style: TextStyle(
-          color: HopColors.latencyForeground(testing ? null : ms),
+          color: HopColors.latencyForeground(
+            testing ? null : ms,
+            accentColor: Theme.of(context).colorScheme.primary,
+          ),
           fontSize: 12,
           fontWeight: FontWeight.w800,
         ),
@@ -108,7 +117,8 @@ class HopBackground extends StatelessWidget {
           center: const Alignment(0.85, -1.2),
           radius: 1.1,
           colors: [
-            HopColors.accent.withValues(alpha: dark ? 0.14 : 0.08),
+            Theme.of(context).colorScheme.primary
+                .withValues(alpha: dark ? 0.14 : 0.08),
             Colors.transparent,
           ],
         ),
@@ -151,7 +161,9 @@ class RegionBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final code = codeFor(region);
-    final color = selected ? HopColors.accent : HopColors.textSecondary;
+    final color = selected
+        ? Theme.of(context).colorScheme.primary
+        : HopColors.textSecondary;
     return Semantics(
       label: code == '未知' ? '节点地区未知' : '节点地区 $code',
       child: Container(
@@ -159,7 +171,7 @@ class RegionBadge extends StatelessWidget {
         height: HopLayout.flagBlock,
         decoration: BoxDecoration(
           color: selected
-              ? HopColors.accent.withValues(alpha: 0.22)
+              ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.22)
               : HopColors.surface3,
           borderRadius: BorderRadius.circular(HopLayout.flagRadius),
           border: Border.all(color: color.withValues(alpha: 0.45)),

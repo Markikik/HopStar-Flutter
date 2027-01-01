@@ -293,12 +293,13 @@ class _HomePageState extends State<HomePage> {
           width: 44,
           height: 44,
           decoration: BoxDecoration(
-            color: HopColors.accent.withValues(alpha: 0.16),
+            color: Theme.of(context).colorScheme.primary
+                .withValues(alpha: 0.16),
             borderRadius: BorderRadius.circular(HopLayout.radiusIconBlock),
           ),
-          child: const Icon(
+          child: Icon(
             Icons.shield_outlined,
-            color: HopColors.accent,
+            color: Theme.of(context).colorScheme.primary,
             size: 26,
           ),
         ),
@@ -325,7 +326,9 @@ class _HomePageState extends State<HomePage> {
 
   Widget _powerSection(BuildContext context) {
     final connected = _state == HopConnectionState.connected;
-    final color = _state.color;
+    final color = _state == HopConnectionState.connected
+        ? Theme.of(context).colorScheme.primary
+        : _state.color;
     final action = switch (_state) {
       HopConnectionState.disconnected => '点按连接',
       HopConnectionState.connecting => '正在连接，点按取消',
@@ -498,11 +501,13 @@ class _HomePageState extends State<HomePage> {
           const SizedBox(height: 6),
           ClipRRect(
             borderRadius: BorderRadius.circular(999),
-            child: const LinearProgressIndicator(
+            child: LinearProgressIndicator(
               value: 0,
               minHeight: 8,
               backgroundColor: HopColors.surface3,
-              valueColor: AlwaysStoppedAnimation(HopColors.accent),
+              valueColor: AlwaysStoppedAnimation(
+                Theme.of(context).colorScheme.primary,
+              ),
             ),
           ),
           const SizedBox(height: 10),
@@ -701,7 +706,7 @@ class _HomePageState extends State<HomePage> {
               Text(
                 '下载 ${rate(traffic?.downlinkRateBps)}',
                 style: Theme.of(context).textTheme.bodySmall
-                    ?.copyWith(color: HopColors.accent),
+                    ?.copyWith(color: Theme.of(context).colorScheme.primary),
               ),
             ],
           ),
@@ -718,6 +723,7 @@ class _HomePageState extends State<HomePage> {
                 : CustomPaint(
                     size: Size.infinite,
                     painter: _RateCurvePainter(
+                      accent: Theme.of(context).colorScheme.primary,
                       up: _upHistory,
                       down: _downHistory,
                     ),
@@ -859,7 +865,11 @@ class _HomePageState extends State<HomePage> {
           const SizedBox(height: 4),
           Row(
             children: [
-              const Icon(Icons.public, size: 16, color: HopColors.accent),
+              Icon(
+                Icons.public,
+                size: 16,
+                color: Theme.of(context).colorScheme.primary,
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -923,7 +933,7 @@ class _HomePageState extends State<HomePage> {
                         ? (HopColors.textMuted, '未测')
                         : r.reachable == true
                         ? (
-                            HopColors.accent,
+                            Theme.of(context).colorScheme.primary,
                             '${r.ms} ms${r.exitAttributed ? '' : ' · 出口未知'}',
                           )
                         : (HopColors.red, '未知');
@@ -1009,7 +1019,10 @@ class _HomePageState extends State<HomePage> {
             Material(
               type: MaterialType.transparency,
               child: ListTile(
-                leading: Icon(rows[i].$1, color: HopColors.accent),
+                leading: Icon(
+                  rows[i].$1,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
                 title: Text(rows[i].$2),
                 subtitle: Text(rows[i].$3),
                 trailing: const Icon(Icons.chevron_right),
@@ -1120,7 +1133,12 @@ class _InfoBadge extends StatelessWidget {
 
 /// 速率曲线：上行蓝、下行绿，只画真实采样点。
 class _RateCurvePainter extends CustomPainter {
-  const _RateCurvePainter({required this.up, required this.down});
+  const _RateCurvePainter({
+    required this.up,
+    required this.down,
+    required this.accent,
+  });
+  final Color accent;
 
   final List<double> up;
   final List<double> down;
@@ -1149,11 +1167,13 @@ class _RateCurvePainter extends CustomPainter {
       );
     }
 
-    line(down, HopColors.accent);
+    line(down, accent);
     line(up, HopColors.blue);
   }
 
   @override
   bool shouldRepaint(_RateCurvePainter old) =>
-      old.up.length != up.length || old.down.length != down.length;
+      old.up.length != up.length ||
+      old.down.length != down.length ||
+      old.accent != accent;
 }

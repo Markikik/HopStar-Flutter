@@ -48,9 +48,9 @@ abstract final class HopColors {
   };
 
   /// 协议徽标语义色（底色取 16–18%）。
-  static Color protocolColor(String protocol) {
+  static Color protocolColor(String protocol, {Color accentColor = accent}) {
     return switch (protocol.toUpperCase()) {
-      'VLESS' || '链式' || 'PROXYCHAIN' => accent,
+      'VLESS' || '链式' || 'PROXYCHAIN' => accentColor,
       'VMESS' => purple,
       'TROJAN' => amber,
       'SHADOWSOCKS' || 'SS' => blue,
@@ -62,16 +62,16 @@ abstract final class HopColors {
   }
 
   /// 延迟标签底色：<130 强调 15%，130–259 琥珀 16%，≥260/超时红 15%，未测灰底。
-  static Color latencyBackground(int? ms) {
+  static Color latencyBackground(int? ms, {Color accentColor = accent}) {
     if (ms == null) return textMuted.withValues(alpha: 0.18);
-    if (ms < 130) return accent.withValues(alpha: 0.15);
+    if (ms < 130) return accentColor.withValues(alpha: 0.15);
     if (ms < 260) return amber.withValues(alpha: 0.16);
     return red.withValues(alpha: 0.15);
   }
 
-  static Color latencyForeground(int? ms) {
+  static Color latencyForeground(int? ms, {Color accentColor = accent}) {
     if (ms == null) return textSecondary;
-    if (ms < 130) return accent;
+    if (ms < 130) return accentColor;
     if (ms < 260) return amber;
     return red;
   }
@@ -136,7 +136,7 @@ ThemeData buildHopTheme({
     brightness: brightness,
     primary: accent,
     onPrimary: HopColors.onAccent,
-    secondary: HopColors.accentPartner,
+    secondary: accent,
     onSecondary: HopColors.onAccent,
     error: HopColors.red,
     onError: HopColors.onAccent,

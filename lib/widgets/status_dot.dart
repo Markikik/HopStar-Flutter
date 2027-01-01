@@ -63,7 +63,11 @@ class _StatusDotState extends State<StatusDot>
           height: widget.size,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: widget.state.color.withValues(alpha: alpha),
+            color:
+                (widget.state == HopConnectionState.connected
+                        ? Theme.of(context).colorScheme.primary
+                        : widget.state.color)
+                    .withValues(alpha: alpha),
           ),
         );
       },

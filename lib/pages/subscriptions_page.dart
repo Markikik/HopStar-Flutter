@@ -384,9 +384,14 @@ class SubscriptionsPage extends StatelessWidget {
                                         height: HopLayout.flagBlock,
                                         alignment: Alignment.center,
                                         decoration: BoxDecoration(
-                                          color: HopColors.accent.withValues(
-                                            alpha: sub.enabled ? 0.18 : 0.08,
-                                          ),
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .primary
+                                              .withValues(
+                                                alpha: sub.enabled
+                                                    ? 0.18
+                                                    : 0.08,
+                                              ),
                                           borderRadius: BorderRadius.circular(
                                             HopLayout.flagRadius,
                                           ),
@@ -399,7 +404,9 @@ class SubscriptionsPage extends StatelessWidget {
                                               .textTheme
                                               .bodyLarge
                                               ?.copyWith(
-                                                color: HopColors.accent,
+                                                color: Theme.of(context)
+                                                    .colorScheme
+                                                    .primary,
                                                 fontWeight: FontWeight.w800,
                                               ),
                                         ),
@@ -501,8 +508,8 @@ class SubscriptionsPage extends StatelessWidget {
                                       value: ratio ?? 0,
                                       minHeight: 8,
                                       backgroundColor: HopColors.surface3,
-                                      valueColor: const AlwaysStoppedAnimation(
-                                        HopColors.accent,
+                                      valueColor: AlwaysStoppedAnimation(
+                                        Theme.of(context).colorScheme.primary,
                                       ),
                                     ),
                                   ),

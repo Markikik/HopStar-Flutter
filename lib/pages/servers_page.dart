@@ -407,7 +407,7 @@ class _ServersPageState extends State<ServersPage> {
               const SizedBox(width: 8),
               FilledButton.icon(
                 style: FilledButton.styleFrom(
-                  backgroundColor: HopColors.accent,
+                  backgroundColor: Theme.of(context).colorScheme.primary,
                   foregroundColor: HopColors.onAccent,
                 ),
                 onPressed: () => _measureVisible(),
@@ -544,7 +544,7 @@ class _ServersPageState extends State<ServersPage> {
               Expanded(
                 child: FilledButton.icon(
                   style: FilledButton.styleFrom(
-                    backgroundColor: HopColors.accent,
+                    backgroundColor: Theme.of(context).colorScheme.primary,
                     foregroundColor: HopColors.onAccent,
                   ),
                   onPressed: () => _measureVisible(all: true),
@@ -569,7 +569,9 @@ class _ServersPageState extends State<ServersPage> {
         children: [
           Icon(
             Icons.link,
-            color: selected ? HopColors.accent : HopColors.textSecondary,
+            color: selected
+                ? Theme.of(context).colorScheme.primary
+                : HopColors.textSecondary,
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -589,10 +591,10 @@ class _ServersPageState extends State<ServersPage> {
                     ),
                     if (selected) ...[
                       const SizedBox(width: 6),
-                      const Icon(
+                      Icon(
                         Icons.check_circle,
                         size: 18,
-                        color: HopColors.accent,
+                        color: Theme.of(context).colorScheme.primary,
                       ),
                     ],
                   ],
@@ -738,10 +740,15 @@ class _ServersPageState extends State<ServersPage> {
                 width: HopLayout.flagBlock,
                 height: HopLayout.flagBlock,
                 decoration: BoxDecoration(
-                  color: HopColors.accent.withValues(alpha: 0.16),
+                  color: Theme.of(context).colorScheme.primary
+                      .withValues(alpha: 0.16),
                   borderRadius: BorderRadius.circular(HopLayout.flagRadius),
                 ),
-                child: Icon(icon, color: HopColors.accent, size: 20),
+                child: Icon(
+                  icon,
+                  color: Theme.of(context).colorScheme.primary,
+                  size: 20,
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -794,7 +801,7 @@ class _ServersPageState extends State<ServersPage> {
           _contextMenu(node, details.globalPosition),
       child: Material(
         color: selected
-            ? HopColors.accent.withValues(alpha: 0.18)
+            ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.18)
             : HopColors.surface,
         borderRadius: BorderRadius.circular(HopLayout.radiusNodeCard),
         child: InkWell(
@@ -843,12 +850,12 @@ class _ServersPageState extends State<ServersPage> {
                 ),
                 LatencyLabel(ms: node.demoLatencyMs),
                 if (selected)
-                  const Padding(
-                    padding: EdgeInsets.only(left: 6),
+                  Padding(
+                    padding: const EdgeInsets.only(left: 6),
                     child: Icon(
                       Icons.check_circle,
                       size: 20,
-                      color: HopColors.accent,
+                      color: Theme.of(context).colorScheme.primary,
                     ),
                   ),
                 IconButton(

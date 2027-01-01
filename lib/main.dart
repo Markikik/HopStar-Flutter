@@ -262,9 +262,13 @@ class _NavRail extends StatelessWidget {
                     width: 32,
                     height: 32,
                   )
-                : const Row(
+                : Row(
                     children: [
-                      Icon(Icons.star, color: HopColors.accent, size: 26),
+                      Icon(
+                        Icons.star,
+                        color: Theme.of(context).colorScheme.primary,
+                        size: 26,
+                      ),
                       SizedBox(width: 10),
                       Text(
                         'HopStar',
@@ -314,16 +318,19 @@ class _NavItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = selected ? HopColors.accent : HopColors.textMuted;
+    final color = selected
+        ? Theme.of(context).colorScheme.primary
+        : HopColors.textMuted;
     return Material(
       color: selected
-          ? HopColors.accent.withValues(alpha: 0.14)
+          ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.14)
           : Colors.transparent,
       borderRadius: BorderRadius.circular(10),
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
         hoverColor: HopColors.surface2,
-        focusColor: HopColors.accent.withValues(alpha: 0.18),
+        focusColor: Theme.of(context).colorScheme.primary
+            .withValues(alpha: 0.18),
         onTap: onTap,
         child: Tooltip(
           message: narrow ? destination.label : '',
