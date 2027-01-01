@@ -371,11 +371,29 @@ Map<String, Object?> _xrayOutbound(NodeProfile node, {required String tag}) {
 
 Map<String, Object?> _streamSettings(NodeProfile node) {
   final security = node.tlsSecurity.toLowerCase();
+  final transport = node.transport.toLowerCase();
   return {
-    'network': node.transport.toLowerCase(),
+    'network': transport,
     if (security == 'tls' || security == 'reality') 'security': security,
     if (security == 'tls')
       'tlsSettings': {'serverName': node.sni.isEmpty ? node.address : node.sni},
+    // WS 传输参数：path/host 缺省不写（核心默认 / 与地址），
+    // 非默认必须写，否则 WS 节点连不上。
+    if (transport == 'ws' && (node.path.isNotEmpty || node.host.isNotEmpty))
+      'wsSettings': {
+        if (node.path.isNotEmpty) 'path': node.path,
+        if (node.host.isNotEmpty) 'headers': {'Host': node.host},
+      },
+  };
+}
+
+/// sing-box WS 传输块（vless/vmess/trojan 共用）。
+Map<String, Object?>? _singBoxWsTransport(NodeProfile node) {
+  if (node.transport.toLowerCase() != 'ws') return null;
+  return {
+    'type': 'ws',
+    if (node.path.isNotEmpty) 'path': node.path,
+    if (node.host.isNotEmpty) 'headers': {'Host': node.host},
   };
 }
 
@@ -716,12 +734,20 @@ Map<String, Object?> _singBoxOutbound(NodeProfile node, {required String tag}) {
       if (node.username.isNotEmpty) 'username': node.username,
       if (node.credential.isNotEmpty) 'password': node.credential,
     },
-    NodeType.vless => {'type': 'vless', ...base, 'uuid': node.credential},
+    NodeType.vless => {
+      'type': 'vless',
+      ...base,
+      'uuid': node.credential,
+      if (_singBoxWsTransport(node) != null)
+        'transport': _singBoxWsTransport(node),
+    },
     NodeType.vmess => {
       'type': 'vmess',
       ...base,
       'uuid': node.credential,
       'security': 'auto',
+      if (_singBoxWsTransport(node) != null)
+        'transport': _singBoxWsTransport(node),
     },
     NodeType.trojan => {
       'type': 'trojan',
@@ -731,6 +757,8 @@ Map<String, Object?> _singBoxOutbound(NodeProfile node, {required String tag}) {
         'enabled': true,
         'server_name': node.sni.isEmpty ? node.address : node.sni,
       },
+      if (_singBoxWsTransport(node) != null)
+        'transport': _singBoxWsTransport(node),
     },
     _ => throw ConfigException(
       '节点「${node.name}」类型 ${node.type.label} 的 sing-box 生成未实现，不丢跳',

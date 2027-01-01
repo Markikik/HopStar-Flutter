@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../config/config_generator.dart';
+import '../l10n/app_strings.dart' as l10n;
 import '../models/profile.dart';
 import '../probe/probe.dart';
 import '../theme/hop_theme.dart';
@@ -19,6 +20,43 @@ class AppState extends ChangeNotifier {
 
   Brightness brightness = Brightness.dark;
   String accentName = '祖母绿';
+
+  /// 界面语言（14 语言，安卓 v0.2.3 同步；译文自译核心文案）。
+  String languageCode = 'zh-CN';
+
+  /// 诊断日志开关（安卓 v0.2.3 同步）：开则记录探测/诊断明细，
+  /// 关则只记常规日志。默认关。
+  bool diagnosticLogEnabled = false;
+
+  /// 30 分钟定时探测开关（安卓 v0.2.3 同步）。默认开。
+  bool autoProbeEnabled = true;
+
+  String tr(String key) => l10n.tr(languageCode, key);
+
+  void setLanguage(String code) {
+    if (!l10n.isSupportedLanguage(code)) return;
+    languageCode = code;
+    _save();
+    notifyListeners();
+  }
+
+  void setDiagnosticLogEnabled(bool value) {
+    diagnosticLogEnabled = value;
+    addLog('诊断日志${value ? '开启' : '关闭'}');
+    notifyListeners();
+  }
+
+  void setAutoProbeEnabled(bool value) {
+    autoProbeEnabled = value;
+    addLog('30 分钟定时探测${value ? '开启' : '关闭'}');
+    notifyListeners();
+  }
+
+  /// 诊断明细：开关关时不记（不占日志保留配额）。
+  void addDiagnosticLog(String message) {
+    if (!diagnosticLogEnabled) return;
+    addLog('[诊断] $message');
+  }
   List<Subscription> subscriptions = [];
 
   /// 全部节点（订阅分组 + 固定自定义分组），持久化落库。
@@ -346,6 +384,9 @@ class AppState extends ChangeNotifier {
     'exportedAt': DateTime.now().toIso8601String(),
     'brightness': brightness == Brightness.light ? 'light' : 'dark',
     'accentName': accentName,
+    'languageCode': languageCode,
+    'diagnosticLogEnabled': diagnosticLogEnabled,
+    'autoProbeEnabled': autoProbeEnabled,
     'antiLeakEnabled': antiLeakEnabled,
     'routeMode': routeMode.name,
     'muxEnabled': muxEnabled,
@@ -462,6 +503,10 @@ class AppState extends ChangeNotifier {
   }
 
   void _restoreSettings(Map<String, Object?> json) {
+    final lang = json['languageCode'] as String?;
+    if (lang != null && l10n.isSupportedLanguage(lang)) languageCode = lang;
+    diagnosticLogEnabled = json['diagnosticLogEnabled'] == true;
+    autoProbeEnabled = json['autoProbeEnabled'] != false;
     routeMode = RouteMode.values.firstWhere(
       (m) => m.name == json['routeMode'],
       orElse: () => RouteMode.bypass,
@@ -537,6 +582,9 @@ class AppState extends ChangeNotifier {
         jsonEncode({
           'brightness': brightness == Brightness.light ? 'light' : 'dark',
           'accentName': accentName,
+          'languageCode': languageCode,
+          'diagnosticLogEnabled': diagnosticLogEnabled,
+          'autoProbeEnabled': autoProbeEnabled,
           'subscriptions': [for (final s in subscriptions) s.toJson()],
           'nodes': [for (final n in nodes) n.toJson()],
           'chains': [for (final c in chains) c.toJson()],

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'core/autostart.dart';
 import 'core/connection_controller.dart';
 import 'core/core_process.dart';
+import 'core/probe_scheduler.dart';
 import 'core/process_runner.dart';
 import 'core/subscription_updater.dart';
 import 'core/system_proxy.dart';
@@ -44,6 +45,8 @@ void main() {
     appState: appState,
     updater: SubscriptionUpdater(appState: appState),
   ).start();
+  // 30 分钟定时探测（安卓 v0.2.3 同步，设置可关）。
+  ProbeScheduler(appState: appState).start();
   runApp(HopStarApp(controller: controller, appState: appState));
   // 托盘与窗口闭环仅 Windows 生效【未真机验证】。
   TrayController(
@@ -101,6 +104,7 @@ class HopStarApp extends StatelessWidget {
       listenable: appState,
       builder: (context, _) => MaterialApp(
         title: 'HopStar',
+        locale: Locale(appState.languageCode.split('-').first),
         debugShowCheckedModeBanner: false,
         theme: buildHopTheme(
           brightness: appState.brightness,
@@ -144,14 +148,14 @@ class _AppShellState extends State<AppShell> {
     super.dispose();
   }
 
-  late final _destinations = [
+  List<_Destination> get _destinations => [
     _Destination(
-      '首页',
+      widget.appState.tr('home'),
       Icons.home_outlined,
       HomePage(controller: widget.controller, appState: widget.appState),
     ),
     _Destination(
-      '服务器',
+      widget.appState.tr('servers'),
       Icons.dns_outlined,
       ServersPage(
         searchFocusNode: _searchFocus,
@@ -160,7 +164,7 @@ class _AppShellState extends State<AppShell> {
       ),
     ),
     _Destination(
-      '订阅',
+      widget.appState.tr('subscriptions'),
       Icons.rss_feed_outlined,
       SubscriptionsPage(
         appState: widget.appState,
@@ -171,7 +175,7 @@ class _AppShellState extends State<AppShell> {
       ),
     ),
     _Destination(
-      '设置',
+      widget.appState.tr('settings'),
       Icons.settings_outlined,
       SettingsPage(
         appState: widget.appState,
@@ -303,7 +307,7 @@ class _NavRail extends StatelessWidget {
           const Spacer(),
           if (!narrow)
             const Text(
-              '版本 0.1.0\nWindows 版未真机验证',
+              '版本 0.1.1\nWindows 版未真机验证',
               style: TextStyle(color: HopColors.textMuted, fontSize: 12),
             ),
         ],

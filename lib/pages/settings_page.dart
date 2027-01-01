@@ -9,6 +9,7 @@ import '../core/connection_controller.dart';
 import '../core/core_download.dart';
 import '../core/file_import.dart';
 import '../models/profile.dart';
+import '../l10n/app_strings.dart';
 import '../probe/probe.dart';
 import '../state/app_state.dart';
 import 'log_page.dart';
@@ -337,14 +338,14 @@ class _SettingsPageState extends State<SettingsPage> {
             'https://api.github.com/repos/Markikik/HopStar-Flutter/releases/latest',
           ),
         );
-        request.headers.set(HttpHeaders.userAgentHeader, 'HopStar/0.1.0');
+        request.headers.set(HttpHeaders.userAgentHeader, 'HopStar/0.1.1');
         final response = await request.close();
         final body = await response.transform(utf8.decoder).join();
         if (response.statusCode == 404) {
-          _snack('尚未发布正式版（当前 0.1.0 开发版）');
+          _snack('尚未发布正式版（当前 0.1.1 开发版）');
         } else if (response.statusCode == 200) {
           final tag = (jsonDecode(body) as Map)['tag_name'];
-          _snack('最新正式版 $tag，当前 0.1.0');
+          _snack('最新正式版 $tag，当前 0.1.1');
         } else {
           _snack('更新检查失败：HTTP ${response.statusCode}');
         }
@@ -406,6 +407,30 @@ class _SettingsPageState extends State<SettingsPage> {
                   onSelected: (_) => appState.setAccent(entry.key),
                 ),
             ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(child: Text(appState.tr('language'))),
+              DropdownButton<String>(
+                value: appState.languageCode,
+                items: [
+                  for (final lang in appLanguages)
+                    DropdownMenuItem(
+                      value: lang.code,
+                      child: Text(lang.nativeName),
+                    ),
+                ],
+                onChanged: (v) {
+                  if (v != null) appState.setLanguage(v);
+                },
+              ),
+            ],
+          ),
+          Text(
+            '14 语言核心界面文案已译；长说明文案回退简体中文，'
+            '安卓译文原件待同步后逐键替换。',
+            style: Theme.of(context).textTheme.bodySmall,
           ),
         ]),
       ),
@@ -629,6 +654,24 @@ class _SettingsPageState extends State<SettingsPage> {
             'UUID 抹掉），可导出到明确文件夹。',
             style: Theme.of(context).textTheme.bodySmall,
           ),
+          Row(
+            children: [
+              Expanded(child: Text(appState.tr('diagnosticLog'))),
+              Switch(
+                value: appState.diagnosticLogEnabled,
+                onChanged: appState.setDiagnosticLogEnabled,
+              ),
+            ],
+          ),
+          Row(
+            children: [
+              Expanded(child: Text(appState.tr('autoProbe'))),
+              Switch(
+                value: appState.autoProbeEnabled,
+                onChanged: appState.setAutoProbeEnabled,
+              ),
+            ],
+          ),
           const SizedBox(height: 12),
           Row(
             children: [
@@ -737,7 +780,7 @@ class _SettingsPageState extends State<SettingsPage> {
         '',
         _sectionContent([
           Text(
-            'HopStar Windows 版 0.1.0，Flutter 全新写，按 Android '
+            'HopStar Windows 版 0.1.1，Flutter 全新写，按 Android '
             '现版 1:1 对齐中。当前状态：骨架加切片加编排原型，'
             '未审计过 1:1、未真机验证。',
             style: Theme.of(context).textTheme.bodySmall,
@@ -755,12 +798,12 @@ class _SettingsPageState extends State<SettingsPage> {
     // 核心二进制/探测/日志/备份归高级与订阅备份，
     // 开机自启与单应用差异归连接与分应用。
     final categories = <(String, String, IconData, List<int>)>[
-      ('路由规则', '规则模式、自定义规则', Icons.route_outlined, [1, 2]),
-      ('连接与分应用', 'mux、本地端口、开机自启', Icons.cable_outlined, [3, 9, 10]),
-      ('DNS 防泄露', '防泄露、Fake-IP、DoH、IPv6', Icons.shield_outlined, [5, 6]),
-      ('界面', '深浅模式、主题色', Icons.palette_outlined, [0]),
-      ('高级与订阅备份', '核心二进制、日志、备份恢复', Icons.tune_outlined, [4, 7, 8]),
-      ('关于', '版本、检查更新', Icons.info_outline, [11]),
+      (appState.tr('routing'), '规则模式、自定义规则', Icons.route_outlined, [1, 2]),
+      (appState.tr('connection'), 'mux、本地端口、开机自启', Icons.cable_outlined, [3, 9, 10]),
+      (appState.tr('dns'), '防泄露、Fake-IP、DoH、IPv6', Icons.shield_outlined, [5, 6]),
+      (appState.tr('interface'), '深浅模式、主题色', Icons.palette_outlined, [0]),
+      (appState.tr('advanced'), '核心二进制、日志、备份恢复', Icons.tune_outlined, [4, 7, 8]),
+      (appState.tr('about'), '版本、检查更新', Icons.info_outline, [11]),
     ];
     return ListenableBuilder(
       listenable: Listenable.merge([appState, widget.controller]),
@@ -800,7 +843,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ],
           ),
           const SizedBox(height: 16),
-          Text('设置', style: Theme.of(context).textTheme.headlineMedium),
+          Text(appState.tr('settings'), style: Theme.of(context).textTheme.headlineMedium),
           Text('选一个分类，日常不用改', style: Theme.of(context).textTheme.titleSmall),
           const SizedBox(height: 16),
           for (final (title, subtitle, icon, indexes) in categories)
