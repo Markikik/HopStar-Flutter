@@ -466,3 +466,101 @@ SubscriptionUpdateResult applySubscriptionUpdate({
     missingMemberNames: missing,
   );
 }
+
+/// 自定义规则类型与动作（设置页编辑，配置生成注入）。
+enum CustomRuleType {
+  domain('域名'),
+  domainSuffix('域名后缀'),
+  ipCidr('IP 网段');
+
+  const CustomRuleType(this.label);
+  final String label;
+  static CustomRuleType fromName(String? name) => values.firstWhere(
+    (e) => e.name == name,
+    orElse: () => CustomRuleType.domainSuffix,
+  );
+}
+
+enum CustomRuleAction {
+  proxy('走代理'),
+  direct('直连'),
+  block('拦截');
+
+  const CustomRuleAction(this.label);
+  final String label;
+  static CustomRuleAction fromName(String? name) => values.firstWhere(
+    (e) => e.name == name,
+    orElse: () => CustomRuleAction.proxy,
+  );
+}
+
+class CustomRule {
+  const CustomRule({
+    required this.id,
+    required this.type,
+    required this.value,
+    required this.action,
+    this.enabled = true,
+  });
+
+  final String id;
+  final CustomRuleType type;
+  final String value;
+  final CustomRuleAction action;
+  final bool enabled;
+
+  CustomRule copyWith({bool? enabled, String? value}) => CustomRule(
+    id: id,
+    type: type,
+    value: value ?? this.value,
+    action: action,
+    enabled: enabled ?? this.enabled,
+  );
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'type': type.name,
+    'value': value,
+    'action': action.name,
+    'enabled': enabled,
+  };
+
+  factory CustomRule.fromJson(Map<String, Object?> json) => CustomRule(
+    id: json['id']! as String,
+    type: CustomRuleType.fromName(json['type'] as String?),
+    value: json['value']! as String,
+    action: CustomRuleAction.fromName(json['action'] as String?),
+    enabled: json['enabled'] != false,
+  );
+
+  /// 校验并规范化输入；不合法抛 FormatException 指明原因。
+  static String validateValue(CustomRuleType type, String raw) {
+    final value = raw.trim().toLowerCase();
+    if (value.isEmpty) throw const FormatException('规则内容不能为空');
+    if (type == CustomRuleType.ipCidr) {
+      final parts = value.split('/');
+      if (parts.length != 2) {
+        throw const FormatException('IP 网段须为 CIDR 形式，如 192.168.0.0/16');
+      }
+      final prefix = int.tryParse(parts[1]);
+      final octets = parts[0].split('.');
+      final validIp =
+          octets.length == 4 &&
+          octets.every((o) {
+            final n = int.tryParse(o);
+            return n != null && n >= 0 && n <= 255;
+          });
+      if (!validIp || prefix == null || prefix < 0 || prefix > 32) {
+        throw const FormatException('IP 网段不合法，须为 IPv4 CIDR');
+      }
+      return value;
+    }
+    final domain = value.replaceFirst(RegExp(r'^\*\.'), '');
+    if (!RegExp(
+      r'^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$',
+    ).hasMatch(domain)) {
+      throw const FormatException('域名不合法，如 example.com');
+    }
+    return domain;
+  }
+}

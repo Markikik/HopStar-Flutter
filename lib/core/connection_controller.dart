@@ -79,6 +79,12 @@ class ConnectionController extends ChangeNotifier {
   /// 防泄露开关（设置页，默认开）：关则生成配置不注入 STUN/QUIC 拦截。
   bool antiLeakEnabled = true;
 
+  /// 高级设置（mux/DNS/自定义规则/本地端口），设置页同步。
+  ConfigOptions configOptions = const ConfigOptions();
+
+  /// 规则模式变更回调（持久化到 AppState）。
+  void Function(RouteMode mode)? onRouteModeChanged;
+
   String? _error;
   String? get error => _error;
 
@@ -119,6 +125,7 @@ class ConnectionController extends ChangeNotifier {
               trafficReaderForPlan(
                 plan,
                 xrayBinaryPath: coreManager.binaryPath,
+                statsPort: configOptions.ports.statsApi,
               );
     if (_statsReader == null) return;
     Future<void> sample() async {
@@ -163,6 +170,7 @@ class ConnectionController extends ChangeNotifier {
 
   void setRouteMode(RouteMode mode) {
     routeMode = mode;
+    onRouteModeChanged?.call(mode);
     notifyListeners();
   }
 
@@ -230,6 +238,7 @@ class ConnectionController extends ChangeNotifier {
         antiLeak: antiLeakEnabled,
         proxyMode: proxyMode,
         ruleSets: ruleSets,
+        options: configOptions,
       );
       _plan = plan;
       // 规则集缺失明确报错（第十一步）：sing-box 本地规则集
@@ -249,12 +258,13 @@ class ConnectionController extends ChangeNotifier {
       }
       // 端口冲突明确报错：启动核心前试占本地端口，被占即指明端口停下，
       // 不静默换端口（换端口会让系统代理与基线口径全部错位）。
+      final ports = configOptions.ports;
       final neededPorts = <int>[
-        LocalPorts.socks,
-        LocalPorts.localDns,
-        LocalPorts.statsApi,
+        ports.socks,
+        ports.localDns,
+        ports.statsApi,
         if (plan.kind == CoreKind.singBox && topology == CoreTopology.dualCore)
-          LocalPorts.singBoxSidecar,
+          ports.singBoxSidecar,
       ];
       final conflicts = await (portConflictProbe ?? _bindProbe)(neededPorts);
       if (conflicts.isNotEmpty) {
@@ -268,13 +278,13 @@ class ConnectionController extends ChangeNotifier {
         return;
       }
       await coreManager.start(plan);
-      final portReady = await _waitPort(LocalPorts.socks);
+      final portReady = await _waitPort(ports.socks);
       if (!portReady) {
         await coreManager.stop();
         _setState(
           HopConnectionState.broken,
           error:
-              '${plan.kind.label} 已启动但本地入站端口 ${LocalPorts.socks}'
+              '${plan.kind.label} 已启动但本地入站端口 ${ports.socks}'
               '未监听，已停止核心；最近输出：'
               '${coreManager.recentOutput.take(3).join(' / ')}',
         );
@@ -283,7 +293,7 @@ class ConnectionController extends ChangeNotifier {
       // 核心确认可连后才写系统代理，避免代理指向未就绪端口。
       // TUN 模式全量流量走 tun 入站，不写系统代理。
       if (proxyMode == ProxyMode.systemProxy) {
-        proxyGuard!.enable(server: LocalPorts.systemProxyServer);
+        proxyGuard!.enable(server: ports.systemProxyServer);
       }
       _connectedAt = DateTime.now();
       _setState(HopConnectionState.connected);
@@ -317,7 +327,7 @@ class ConnectionController extends ChangeNotifier {
       // 认系统代理的应用，真机须验残余泄露面，见验证清单）。
       // 备份原值走守卫，点断开恢复。
       try {
-        proxyGuard?.enable(server: LocalPorts.systemProxyServer);
+        proxyGuard?.enable(server: configOptions.ports.systemProxyServer);
       } catch (_) {
         // 写失败不掩盖崩溃本身，错误文案照常上报。
       }

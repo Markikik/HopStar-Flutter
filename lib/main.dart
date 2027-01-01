@@ -25,6 +25,9 @@ void main() {
     storePath: '${hopStarDataDir()}${Platform.pathSeparator}app-state.json',
   )..load();
   controller.antiLeakEnabled = appState.antiLeakEnabled;
+  controller.routeMode = appState.routeMode;
+  controller.configOptions = appState.configOptions;
+  controller.onRouteModeChanged = appState.setRouteMode;
   // 启动先清理上次异常退出的系统代理残留，恢复后在首页提示。
   controller.recoverOnStartup();
   // 开机自启登记路径失效则自愈改指当前 exe 并提示【未真机验证】。

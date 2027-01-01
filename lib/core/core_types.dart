@@ -74,6 +74,7 @@ CorePlan buildCorePlan({
   bool antiLeak = true,
   ProxyMode proxyMode = ProxyMode.systemProxy,
   RuleSetSourceConfig ruleSets = const RuleSetSourceConfig(),
+  ConfigOptions options = const ConfigOptions(),
 }) {
   if (members.isEmpty) {
     throw ConfigException('尚无选中节点，无法连接');
@@ -89,6 +90,7 @@ CorePlan buildCorePlan({
         antiLeak: antiLeak,
         tun: proxyMode == ProxyMode.tun,
         ruleSets: ruleSets,
+        options: options,
       ),
       members: members,
       routeMode: routeMode,

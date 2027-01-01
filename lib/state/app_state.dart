@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../config/config_generator.dart';
 import '../models/profile.dart';
 import '../probe/probe.dart';
 import '../theme/hop_theme.dart';
@@ -76,15 +77,114 @@ class AppState extends ChangeNotifier {
   /// 拦截，DNS 劫持仍保留；关闭须经警告确认（设置页）。
   bool antiLeakEnabled = true;
 
-  /// 应用日志（脱敏后导出；保留最近 500 条）。
+  /// 规则模式持久化（重启恢复，不再回默认绕过大陆）。
+  RouteMode routeMode = RouteMode.bypass;
+
+  /// 高级设置：mux 手动开关、DNS 细项、自定义规则、本地端口。
+  bool muxEnabled = true;
+  bool fakeIpEnabled = true;
+  bool dohEnabled = true;
+  bool ipv6Enabled = false;
+  List<CustomRule> customRules = [];
+  LocalPortConfig ports = const LocalPortConfig();
+
+  ConfigOptions get configOptions => ConfigOptions(
+    muxEnabled: muxEnabled,
+    fakeIpEnabled: fakeIpEnabled,
+    dohEnabled: dohEnabled,
+    ipv6Enabled: ipv6Enabled,
+    customRules: customRules,
+    ports: ports,
+  );
+
+  void setRouteMode(RouteMode mode) {
+    routeMode = mode;
+    _save();
+    notifyListeners();
+  }
+
+  void setMuxEnabled(bool value) {
+    muxEnabled = value;
+    addLog('mux 手动开关${value ? '开启' : '关闭'}');
+    notifyListeners();
+  }
+
+  void setFakeIpEnabled(bool value) {
+    fakeIpEnabled = value;
+    addLog('Fake-IP ${value ? '开启' : '关闭'}');
+    notifyListeners();
+  }
+
+  void setDohEnabled(bool value) {
+    dohEnabled = value;
+    addLog('DoH ${value ? '开启' : '关闭（明文 DNS）'}');
+    notifyListeners();
+  }
+
+  void setIpv6Enabled(bool value) {
+    ipv6Enabled = value;
+    addLog('IPv6 解析${value ? '开启' : '关闭'}');
+    notifyListeners();
+  }
+
+  void setPorts(LocalPortConfig value) {
+    value.validate();
+    ports = value;
+    addLog(
+      '本地端口改为 SOCKS ${value.socks}、DNS ${value.localDns}、侧车 ${value.singBoxSidecar}、统计 ${value.statsApi}',
+    );
+    notifyListeners();
+  }
+
+  void upsertCustomRule(CustomRule rule) {
+    final normalized = rule.copyWith(
+      value: CustomRule.validateValue(rule.type, rule.value),
+    );
+    final exists = customRules.any((r) => r.id == rule.id);
+    customRules = exists
+        ? [
+            for (final r in customRules)
+              if (r.id == rule.id) normalized else r,
+          ]
+        : [...customRules, normalized];
+    addLog('${exists ? '编辑' : '新增'}自定义规则 ${normalized.value}');
+    notifyListeners();
+  }
+
+  void deleteCustomRule(String id) {
+    customRules = customRules.where((r) => r.id != id).toList();
+    _save();
+    notifyListeners();
+  }
+
+  void setCustomRuleEnabled(String id, bool enabled) {
+    customRules = [
+      for (final r in customRules)
+        if (r.id == id) r.copyWith(enabled: enabled) else r,
+    ];
+    _save();
+    notifyListeners();
+  }
+
+  /// 应用日志（脱敏后导出；保留最近 7 天，资料包口径）。
   List<String> logLines = [];
 
+  static List<String> pruneLogs(List<String> lines, DateTime now) {
+    final cutoff = now.subtract(const Duration(days: 7));
+    return lines.where((line) {
+      final stamp = line.split(' ').first;
+      final at = DateTime.tryParse(stamp);
+      // 无时间戳的旧行保留，不误删；有戳且超 7 天删。
+      return at == null || !at.isBefore(cutoff);
+    }).toList();
+  }
+
   void addLog(String message) {
-    final now = DateTime.now().toIso8601String();
-    logLines = [...logLines, '$now $message'];
-    if (logLines.length > 500) {
-      logLines = logLines.sublist(logLines.length - 500);
-    }
+    final now = DateTime.now();
+    logLines = pruneLogs([
+      ...logLines,
+      '${now.toIso8601String()} $message',
+    ], now);
     _save();
   }
 
@@ -247,6 +347,13 @@ class AppState extends ChangeNotifier {
     'brightness': brightness == Brightness.light ? 'light' : 'dark',
     'accentName': accentName,
     'antiLeakEnabled': antiLeakEnabled,
+    'routeMode': routeMode.name,
+    'muxEnabled': muxEnabled,
+    'fakeIpEnabled': fakeIpEnabled,
+    'dohEnabled': dohEnabled,
+    'ipv6Enabled': ipv6Enabled,
+    'customRules': [for (final r in customRules) r.toJson()],
+    'ports': ports.toJson(),
     'subscriptions': [for (final s in subscriptions) s.toJson()],
     'nodes': [for (final n in nodes) n.toJson()],
     'chains': [for (final c in chains) c.toJson()],
@@ -280,6 +387,7 @@ class AppState extends ChangeNotifier {
     nodes = newNodes;
     chains = newChains;
     antiLeakEnabled = json['antiLeakEnabled'] != false;
+    _restoreSettings(json);
     selectedChainId = json['selectedChainId'] as String?;
     selectedNodeId = json['selectedNodeId'] as String?;
     exitLatencyUrl =
@@ -353,6 +461,29 @@ class AppState extends ChangeNotifier {
     return missing;
   }
 
+  void _restoreSettings(Map<String, Object?> json) {
+    routeMode = RouteMode.values.firstWhere(
+      (m) => m.name == json['routeMode'],
+      orElse: () => RouteMode.bypass,
+    );
+    muxEnabled = json['muxEnabled'] != false;
+    fakeIpEnabled = json['fakeIpEnabled'] != false;
+    dohEnabled = json['dohEnabled'] != false;
+    ipv6Enabled = json['ipv6Enabled'] == true;
+    customRules = ((json['customRules'] as List?) ?? const [])
+        .map((e) => CustomRule.fromJson((e as Map).cast<String, Object?>()))
+        .toList();
+    final restoredPorts = LocalPortConfig.fromJson(
+      (json['ports'] as Map?)?.cast<String, Object?>(),
+    );
+    try {
+      restoredPorts.validate();
+      ports = restoredPorts;
+    } on ConfigException {
+      ports = const LocalPortConfig();
+    }
+  }
+
   void load() {
     final path = storePath;
     if (path == null) return;
@@ -377,6 +508,7 @@ class AppState extends ChangeNotifier {
           .map((e) => ProxyChain.fromJson((e as Map).cast<String, Object?>()))
           .toList();
       antiLeakEnabled = json['antiLeakEnabled'] != false;
+      _restoreSettings(json);
       selectedChainId = json['selectedChainId'] as String?;
       selectedNodeId = json['selectedNodeId'] as String?;
       exitLatencyUrl =
@@ -386,9 +518,10 @@ class AppState extends ChangeNotifier {
           (k, v) => MapEntry('$k', '$v'),
         ),
       );
-      logLines = ((json['logLines'] as List?) ?? const [])
-          .map((e) => '$e')
-          .toList();
+      logLines = pruneLogs(
+        ((json['logLines'] as List?) ?? const []).map((e) => '$e').toList(),
+        DateTime.now(),
+      );
     } catch (_) {
       // 状态文件损坏不阻断启动，用默认值；不静默删文件。
     }
@@ -408,6 +541,13 @@ class AppState extends ChangeNotifier {
           'nodes': [for (final n in nodes) n.toJson()],
           'chains': [for (final c in chains) c.toJson()],
           'antiLeakEnabled': antiLeakEnabled,
+          'routeMode': routeMode.name,
+          'muxEnabled': muxEnabled,
+          'fakeIpEnabled': fakeIpEnabled,
+          'dohEnabled': dohEnabled,
+          'ipv6Enabled': ipv6Enabled,
+          'customRules': [for (final r in customRules) r.toJson()],
+          'ports': ports.toJson(),
           'selectedChainId': selectedChainId,
           'selectedNodeId': selectedNodeId,
           'exitLatencyUrl': exitLatencyUrl,

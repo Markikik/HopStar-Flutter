@@ -57,6 +57,77 @@ abstract final class LocalPorts {
   static const systemProxyServer = 'socks=$listenAddress:$socks';
 }
 
+/// 用户可改本地端口（设置页）。四端口互不相同、1024–65535，
+/// 校验失败明确报错，不静默换端口。
+class LocalPortConfig {
+  const LocalPortConfig({
+    this.socks = LocalPorts.socks,
+    this.localDns = LocalPorts.localDns,
+    this.singBoxSidecar = LocalPorts.singBoxSidecar,
+    this.statsApi = LocalPorts.statsApi,
+  });
+
+  final int socks;
+  final int localDns;
+  final int singBoxSidecar;
+  final int statsApi;
+
+  String get systemProxyServer => 'socks=${LocalPorts.listenAddress}:$socks';
+  List<int> get all => [socks, localDns, singBoxSidecar, statsApi];
+
+  void validate() {
+    for (final port in all) {
+      if (port < 1024 || port > 65535) {
+        throw ConfigException('本地端口 $port 不合法，须在 1024–65535');
+      }
+    }
+    if (all.toSet().length != all.length) {
+      throw ConfigException('本地端口不能重复：${all.join('、')}');
+    }
+  }
+
+  Map<String, Object?> toJson() => {
+    'socks': socks,
+    'localDns': localDns,
+    'singBoxSidecar': singBoxSidecar,
+    'statsApi': statsApi,
+  };
+
+  factory LocalPortConfig.fromJson(Map<String, Object?>? json) {
+    if (json == null) return const LocalPortConfig();
+    int pick(String key, int fallback) =>
+        (json[key] as num?)?.toInt() ?? fallback;
+    return LocalPortConfig(
+      socks: pick('socks', LocalPorts.socks),
+      localDns: pick('localDns', LocalPorts.localDns),
+      singBoxSidecar: pick('singBoxSidecar', LocalPorts.singBoxSidecar),
+      statsApi: pick('statsApi', LocalPorts.statsApi),
+    );
+  }
+}
+
+/// 设置页高级选项，配置生成统一注入。
+class ConfigOptions {
+  const ConfigOptions({
+    this.muxEnabled = true,
+    this.fakeIpEnabled = true,
+    this.dohEnabled = true,
+    this.ipv6Enabled = false,
+    this.customRules = const [],
+    this.ports = const LocalPortConfig(),
+  });
+
+  /// mux 手动总开关；关则任何节点不注入，自动排除规则仍叠加。
+  final bool muxEnabled;
+  final bool fakeIpEnabled;
+
+  /// 关则 DNS 改明文（境外经出口、国内直连），设置页明示风险。
+  final bool dohEnabled;
+  final bool ipv6Enabled;
+  final List<CustomRule> customRules;
+  final LocalPortConfig ports;
+}
+
 /// 节点域名解析五端点（IP 直连 DoH，无明文回退）。
 const nodeDomainDohEndpoints = [
   'https://223.5.5.5/dns-query', // Ali
@@ -100,7 +171,12 @@ void validateNode(NodeProfile node) {
 /// mux 规则：SOCKS5 落地强制关 mux；mux 只覆盖 VMess/VLESS
 /// 非 XHTTP、非 WS 前置跳。WS 与 mux 不兼容（安卓 v0.2.3
 /// 真机 TLS+WS 连接失败，关 mux 恢复），WS 传输一律排除。
-bool muxEnabledFor(NodeProfile node, {required bool isLanding}) {
+bool muxEnabledFor(
+  NodeProfile node, {
+  required bool isLanding,
+  bool manualEnabled = true,
+}) {
+  if (!manualEnabled) return false;
   if (isLanding && node.isSocksLanding) return false;
   if (node.type != NodeType.vmess && node.type != NodeType.vless) {
     return false;
@@ -117,7 +193,9 @@ Map<String, Object?> generateXrayConfig({
   required RouteMode mode,
   bool antiLeak = true,
   bool tun = false,
+  ConfigOptions options = const ConfigOptions(),
 }) {
+  options.ports.validate();
   if (members.isEmpty) {
     throw ConfigException('主出站为空，无法生成配置');
   }
@@ -142,7 +220,11 @@ Map<String, Object?> generateXrayConfig({
       final stream = outbound['streamSettings']! as Map<String, Object?>;
       stream['sockopt'] = {'dialerProxy': 'proxy-${i - 1}'};
     }
-    if (muxEnabledFor(node, isLanding: isLanding)) {
+    if (muxEnabledFor(
+      node,
+      isLanding: isLanding,
+      manualEnabled: options.muxEnabled,
+    )) {
       // 旧 mux 字段已被 v26 忽略，改 settings.multiplex。
       final settings = outbound['settings']! as Map<String, Object?>;
       settings['multiplex'] = {'enabled': true, 'concurrency': 8};
@@ -193,18 +275,18 @@ Map<String, Object?> generateXrayConfig({
         },
       {
         'tag': 'api-in',
-        'port': LocalPorts.statsApi,
+        'port': options.ports.statsApi,
         'listen': LocalPorts.listenAddress,
         'protocol': 'dokodemo-door',
         'settings': {
           'address': LocalPorts.listenAddress,
-          'port': LocalPorts.statsApi,
+          'port': options.ports.statsApi,
           'network': 'tcp',
         },
       },
       {
         'tag': 'socks-in',
-        'port': LocalPorts.socks,
+        'port': options.ports.socks,
         'listen': '127.0.0.1',
         'protocol': 'socks',
         'settings': {'udp': true},
@@ -218,7 +300,7 @@ Map<String, Object?> generateXrayConfig({
       // （2026-12-29 本机 Linux 包；Windows 真机行为未验证）。
       {
         'tag': 'dns-in',
-        'port': LocalPorts.localDns,
+        'port': options.ports.localDns,
         'listen': LocalPorts.listenAddress,
         'protocol': 'dokodemo-door',
         'settings': {
@@ -232,7 +314,7 @@ Map<String, Object?> generateXrayConfig({
       ...outbounds,
       {'tag': 'dns-out', 'protocol': 'dns'},
     ],
-    'dns': _xrayDns(),
+    'dns': _xrayDns(options),
     'routing': {
       'domainStrategy': 'IPIfNonMatch',
       'rules': _xrayRules(
@@ -240,6 +322,7 @@ Map<String, Object?> generateXrayConfig({
         mainTag: 'proxy-${members.length - 1}',
         antiLeak: antiLeak,
         tun: tun,
+        options: options,
       ),
     },
   };
@@ -298,27 +381,55 @@ Map<String, Object?> _streamSettings(NodeProfile node) {
 
 /// DNS：境外域名经出口 DoH、国内直连解析、Fake-IP 默认开。
 /// 节点域名五端点竞速与旧缓存兜底在核心编排层实现【未核实细节】。
-Map<String, Object?> _xrayDns() {
+Map<String, Object?> _xrayDns(ConfigOptions options) {
   return {
     'servers': [
       {
-        'address': 'https://1.1.1.1/dns-query',
+        'address': options.dohEnabled ? 'https://1.1.1.1/dns-query' : '1.1.1.1',
         'domains': ['geosite:geolocation-!cn'],
         'expectIPs': ['geoip:!cn'],
       },
       {
-        'address': 'https://223.5.5.5/dns-query',
+        'address': options.dohEnabled
+            ? 'https://223.5.5.5/dns-query'
+            : '223.5.5.5',
         'domains': ['geosite:cn'],
         'expectIPs': ['geoip:cn'],
         'skipFallback': true,
       },
-      'fakedns',
+      if (options.fakeIpEnabled) 'fakedns',
     ],
-    'fakedns': [
-      {'ipPool': '198.18.0.0/15', 'poolSize': 10000},
-    ],
-    'queryStrategy': 'UseIPv4',
+    if (options.fakeIpEnabled)
+      'fakedns': [
+        {'ipPool': '198.18.0.0/15', 'poolSize': 10000},
+      ],
+    'queryStrategy': options.ipv6Enabled ? 'UseIP' : 'UseIPv4',
   };
+}
+
+List<Map<String, Object?>> _xrayCustomRules(
+  ConfigOptions options, {
+  required String mainTag,
+}) {
+  return [
+    for (final rule in options.customRules.where((r) => r.enabled))
+      {
+        'type': 'field',
+        if (rule.type == CustomRuleType.ipCidr)
+          'ip': [rule.value]
+        else
+          'domain': [
+            rule.type == CustomRuleType.domain
+                ? 'full:${rule.value}'
+                : 'domain:${rule.value}',
+          ],
+        'outboundTag': switch (rule.action) {
+          CustomRuleAction.proxy => mainTag,
+          CustomRuleAction.direct => 'direct',
+          CustomRuleAction.block => 'block',
+        },
+      },
+  ];
 }
 
 List<Map<String, Object?>> _xrayRules(
@@ -326,6 +437,7 @@ List<Map<String, Object?>> _xrayRules(
   required String mainTag,
   bool antiLeak = true,
   bool tun = false,
+  ConfigOptions options = const ConfigOptions(),
 }) {
   // 防泄露：STUN/QUIC/私有 IPv6 拦截（漏即阻断，默认开）。
   // 用户在设置关闭防泄露时只撤 STUN/QUIC 拦截，本地 DNS 入站
@@ -368,10 +480,12 @@ List<Map<String, Object?>> _xrayRules(
   return switch (mode) {
     RouteMode.direct => [
       ...antiLeakRules,
+      ..._xrayCustomRules(options, mainTag: mainTag),
       {'type': 'field', 'network': 'tcp,udp', 'outboundTag': 'direct'},
     ],
     RouteMode.global => [
       ...antiLeakRules,
+      ..._xrayCustomRules(options, mainTag: mainTag),
       {
         'type': 'field',
         'ip': ['geoip:private'],
@@ -381,6 +495,7 @@ List<Map<String, Object?>> _xrayRules(
     ],
     RouteMode.bypass => [
       ...antiLeakRules,
+      ..._xrayCustomRules(options, mainTag: mainTag),
       {
         'type': 'field',
         'domain': ['geosite:category-ads-all'],
@@ -420,7 +535,9 @@ Map<String, Object?> generateSingBoxConfig({
   bool antiLeak = true,
   bool tun = false,
   RuleSetSourceConfig ruleSets = const RuleSetSourceConfig(),
+  ConfigOptions options = const ConfigOptions(),
 }) {
+  options.ports.validate();
   if (members.isEmpty) {
     throw ConfigException('主出站为空，无法生成配置');
   }
@@ -448,29 +565,35 @@ Map<String, Object?> generateSingBoxConfig({
     'experimental': {
       'clash_api': {
         'external_controller':
-            '${LocalPorts.listenAddress}:${LocalPorts.statsApi}',
+            '${LocalPorts.listenAddress}:${options.ports.statsApi}',
       },
     },
     'dns': {
       'servers': [
         {
-          'type': 'https',
+          'type': options.dohEnabled ? 'https' : 'udp',
           'tag': 'remote-doh',
           'server': '1.1.1.1',
           'detour': 'proxy-${members.length - 1}',
         },
-        {'type': 'https', 'tag': 'local-doh', 'server': '223.5.5.5'},
-        {'type': 'fakeip', 'tag': 'fakeip', 'inet4_range': '198.18.0.0/15'},
+        {
+          'type': options.dohEnabled ? 'https' : 'udp',
+          'tag': 'local-doh',
+          'server': '223.5.5.5',
+        },
+        if (options.fakeIpEnabled)
+          {'type': 'fakeip', 'tag': 'fakeip', 'inet4_range': '198.18.0.0/15'},
       ],
       'rules': [
         {'rule_set': 'geosite-cn', 'server': 'local-doh'},
-        {
-          'query_type': ['A', 'AAAA'],
-          'server': 'fakeip',
-        },
+        if (options.fakeIpEnabled)
+          {
+            'query_type': ['A', 'AAAA'],
+            'server': 'fakeip',
+          },
       ],
       'final': 'remote-doh',
-      'strategy': 'ipv4_only',
+      'strategy': options.ipv6Enabled ? 'prefer_ipv4' : 'ipv4_only',
     },
     'inbounds': [
       // TUN 数据面（第十二步）：sing-box tun 入站，Windows Wintun。
@@ -492,7 +615,7 @@ Map<String, Object?> generateSingBoxConfig({
         'type': 'mixed',
         'tag': 'mixed-in',
         'listen': '127.0.0.1',
-        'listen_port': LocalPorts.socks,
+        'listen_port': options.ports.socks,
       },
       // 本地 DNS 入站 10853：direct 入站 + hijack-dns 路由规则。
       // 语法已用官方 sing-box v1.14.10 二进制 check 实测
@@ -501,7 +624,7 @@ Map<String, Object?> generateSingBoxConfig({
         'type': 'direct',
         'tag': 'dns-in',
         'listen': LocalPorts.listenAddress,
-        'listen_port': LocalPorts.localDns,
+        'listen_port': options.ports.localDns,
       },
     ],
     'outbounds': outbounds,
@@ -523,6 +646,19 @@ Map<String, Object?> generateSingBoxConfig({
           {'protocol': 'stun', 'action': 'reject'},
           {'network': 'udp', 'port': 443, 'action': 'reject'},
         ],
+        for (final rule in options.customRules.where((r) => r.enabled))
+          {
+            if (rule.type == CustomRuleType.domain) 'domain': [rule.value],
+            if (rule.type == CustomRuleType.domainSuffix)
+              'domain_suffix': [rule.value],
+            if (rule.type == CustomRuleType.ipCidr) 'ip_cidr': [rule.value],
+            if (rule.action == CustomRuleAction.block)
+              'action': 'reject'
+            else
+              'outbound': rule.action == CustomRuleAction.proxy
+                  ? 'proxy-${members.length - 1}'
+                  : 'direct',
+          },
         {'ip_is_private': true, 'outbound': 'direct'},
         if (mode == RouteMode.bypass) ...[
           {'rule_set': ruleSetAdsTag, 'action': 'reject'},
