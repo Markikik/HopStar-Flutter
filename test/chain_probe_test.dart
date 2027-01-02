@@ -311,7 +311,7 @@ void main() {
     expect(urls['ident.me'], 'https://ident.me/json');
     expect(
       urls['ip-api.com'],
-      contains('fields=status,isp,org,as,mobile,proxy,hosting'),
+      contains('fields=status,countryCode,isp,org,as,mobile,proxy,hosting'),
     );
     expect(urls['proxycheck.io'], contains('proxycheck.io/v3/'));
     expect(urls['ipregistry.co'], contains('key=tryout'));

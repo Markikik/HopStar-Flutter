@@ -51,6 +51,7 @@ class FakeStarter implements ProcessStarter {
     String executable,
     List<String> arguments, {
     String? workingDirectory,
+    Map<String, String>? environment,
   }) async {
     lastExecutable = executable;
     return last = FakeProcess();

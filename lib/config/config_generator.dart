@@ -166,6 +166,12 @@ void validateNode(NodeProfile node) {
       node.tlsSecurity.toLowerCase() != 'tls') {
     throw ConfigException('节点「${node.name}」Hysteria2 强制 TLS');
   }
+  if (node.tlsSecurity.toLowerCase() == 'reality' && node.publicKey.isEmpty) {
+    throw ConfigException('节点「${node.name}」Reality 缺公钥 pbk，配置不完整无法连接');
+  }
+  if (node.type.isUnsupported) {
+    throw ConfigException('节点「${node.name}」类型 ${node.type.label} 两核心均不支持生成');
+  }
 }
 
 /// mux 规则：SOCKS5 落地强制关 mux；mux 只覆盖 VMess/VLESS
@@ -184,9 +190,7 @@ bool muxEnabledFor(
     return false;
   }
   final transport = node.transport.toLowerCase();
-  if (transport == 'xhttp' ||
-      transport == 'ws' ||
-      transport == 'httpupgrade') {
+  if (transport == 'xhttp' || transport == 'ws' || transport == 'httpupgrade') {
     return false;
   }
   return true;
@@ -276,7 +280,7 @@ Map<String, Object?> generateXrayConfig({
           },
           'sniffing': {
             'enabled': true,
-            'destOverride': ['http', 'tls', 'quic'],
+            'destOverride': ['http', 'tls', 'quic', 'fakedns'],
           },
         },
       {
@@ -298,7 +302,7 @@ Map<String, Object?> generateXrayConfig({
         'settings': {'udp': true},
         'sniffing': {
           'enabled': true,
-          'destOverride': ['http', 'tls', 'quic'],
+          'destOverride': ['http', 'tls', 'quic', 'fakedns'],
         },
       },
       // 本地 DNS 入站 10853：dokodemo-door 转 dns 出站。
@@ -334,18 +338,51 @@ Map<String, Object?> generateXrayConfig({
   };
 }
 
+String _rawStr(NodeProfile node, String key) {
+  final query = node.rawFields['query'];
+  if (query is Map && query[key] != null) return '${query[key]}';
+  final clash = node.rawFields['clash'];
+  if (clash is Map && clash[key] != null) return '${clash[key]}';
+  final v = node.rawFields[key];
+  return v == null ? '' : '$v';
+}
+
+bool _rawBool(NodeProfile node, String key) {
+  final v = _rawStr(node, key).toLowerCase();
+  return v == '1' || v == 'true';
+}
+
+/// VLESS flow 只在 TCP+TLS/Reality 成立；WS/HTTPUpgrade/XHTTP/gRPC
+/// 等升级类传输丢弃 flow（安卓 v0.2.4 口径），否则连不上。
+String effectiveFlow(NodeProfile node) {
+  if (node.type != NodeType.vless || node.flow.isEmpty) return '';
+  return node.transport.toLowerCase() == 'tcp' ? node.flow : '';
+}
+
 Map<String, Object?> _xrayOutbound(NodeProfile node, {required String tag}) {
   // Xray v26 出站 settings 已扁平化：vnext/servers 旧格式被
   // 移除，address/port/凭据直接放 settings（官方 v26.12.22
   // 二进制 run -test 逐协议实测，2026-12-29）。
   final server = {'address': node.address, 'port': node.port};
+  final flow = effectiveFlow(node);
   final settings = switch (node.type) {
-    NodeType.vless => {...server, 'id': node.credential, 'encryption': 'none'},
-    NodeType.vmess => {...server, 'id': node.credential, 'security': 'auto'},
+    NodeType.vless => {
+      ...server,
+      'id': node.credential,
+      'encryption': 'none',
+      if (flow.isNotEmpty) 'flow': flow,
+    },
+    NodeType.vmess => {
+      ...server,
+      'id': node.credential,
+      'security': _rawStr(node, 'scy').isEmpty ? 'auto' : _rawStr(node, 'scy'),
+      if (int.tryParse(_rawStr(node, 'aid')) != null)
+        'alterId': int.parse(_rawStr(node, 'aid')),
+    },
     NodeType.trojan => {...server, 'password': node.credential},
     NodeType.shadowsocks => {
       ...server,
-      'method': node.method,
+      'method': node.method.isEmpty ? 'aes-128-gcm' : node.method,
       'password': node.credential,
     },
     NodeType.socks => {
@@ -353,7 +390,12 @@ Map<String, Object?> _xrayOutbound(NodeProfile node, {required String tag}) {
       if (node.username.isNotEmpty) 'user': node.username,
       if (node.credential.isNotEmpty) 'pass': node.credential,
     },
-    NodeType.http => {...server},
+    NodeType.http => {
+      ...server,
+      if (node.username.isNotEmpty) 'user': node.username,
+      if (node.credential.isNotEmpty) 'pass': node.credential,
+    },
+    NodeType.wireguard => _wireGuardSettings(node),
     _ => throw ConfigException(
       '节点「${node.name}」类型 ${node.type.label} 的 Xray 生成未实现，不丢跳',
     ),
@@ -368,38 +410,123 @@ Map<String, Object?> _xrayOutbound(NodeProfile node, {required String tag}) {
       NodeType.vless => 'vless',
       NodeType.vmess => 'vmess',
       NodeType.trojan => 'trojan',
+      NodeType.wireguard => 'wireguard',
       _ => node.type.label.toLowerCase(),
     },
     'settings': settings,
-    'streamSettings': _streamSettings(node),
+    // WireGuard 出站无 streamSettings（自带 UDP 隧道）。
+    if (node.type != NodeType.wireguard)
+      'streamSettings': _streamSettings(node),
+  };
+}
+
+Map<String, Object?> _wireGuardSettings(NodeProfile node) {
+  final localAddress = _rawStr(node, 'address').isNotEmpty
+      ? _rawStr(node, 'address')
+      : (_rawStr(node, 'ip').isNotEmpty
+            ? _rawStr(node, 'ip')
+            : '172.16.0.2/32');
+  final peerKey = node.publicKey.isNotEmpty
+      ? node.publicKey
+      : _rawStr(node, 'public-key');
+  if (peerKey.isEmpty) {
+    throw ConfigException('节点「${node.name}」WireGuard 缺对端公钥');
+  }
+  final mtu = int.tryParse(_rawStr(node, 'mtu'));
+  return {
+    'secretKey': node.credential,
+    'address': localAddress.split(',').map((e) => e.trim()).toList(),
+    if (mtu != null) 'mtu': mtu,
+    'peers': [
+      {
+        'publicKey': peerKey,
+        'endpoint': '${node.address}:${node.port}',
+        'allowedIPs': const ['0.0.0.0/0', '::/0'],
+        if (_rawStr(node, 'pre-shared-key').isNotEmpty)
+          'preSharedKey': _rawStr(node, 'pre-shared-key'),
+        if (int.tryParse(_rawStr(node, 'persistent-keepalive')) != null)
+          'keepAlive': int.parse(_rawStr(node, 'persistent-keepalive')),
+      },
+    ],
   };
 }
 
 Map<String, Object?> _streamSettings(NodeProfile node) {
   final security = node.tlsSecurity.toLowerCase();
-  final transport = node.transport.toLowerCase();
+  var transport = node.transport.toLowerCase();
+  if (transport.isEmpty || transport == 'raw') transport = 'tcp';
+  final sni = node.sni.isNotEmpty
+      ? node.sni
+      : (node.host.isNotEmpty ? node.host : node.address);
+  // WS/HTTPUpgrade：Host 回退 SNI、ALPN 强制 http/1.1
+  // （安卓 v0.2.4 同批修复口径）。
+  final upgradeTransport = transport == 'ws' || transport == 'httpupgrade';
+  final host = node.host.isNotEmpty ? node.host : sni;
+  final alpn = node.alpn.isNotEmpty
+      ? node.alpn
+      : (upgradeTransport ? const ['http/1.1'] : const <String>[]);
+  final mode = _rawStr(node, 'mode');
   return {
     'network': transport,
     if (security == 'tls' || security == 'reality') 'security': security,
     if (security == 'tls')
-      'tlsSettings': {'serverName': node.sni.isEmpty ? node.address : node.sni},
-    // WS 传输参数：path/host 缺省不写（核心默认 / 与地址），
-    // 非默认必须写，否则 WS 节点连不上。
-    if (transport == 'ws' && (node.path.isNotEmpty || node.host.isNotEmpty))
-      'wsSettings': {
-        if (node.path.isNotEmpty) 'path': node.path,
-        if (node.host.isNotEmpty) 'headers': {'Host': node.host},
+      'tlsSettings': {
+        'serverName': sni,
+        if (node.allowInsecure) 'allowInsecure': true,
+        if (node.fingerprint.isNotEmpty) 'fingerprint': node.fingerprint,
+        if (alpn.isNotEmpty) 'alpn': alpn,
       },
-  };
-}
-
-/// sing-box WS 传输块（vless/vmess/trojan 共用）。
-Map<String, Object?>? _singBoxWsTransport(NodeProfile node) {
-  if (node.transport.toLowerCase() != 'ws') return null;
-  return {
-    'type': 'ws',
-    if (node.path.isNotEmpty) 'path': node.path,
-    if (node.host.isNotEmpty) 'headers': {'Host': node.host},
+    if (security == 'reality')
+      'realitySettings': {
+        'serverName': sni,
+        'fingerprint': node.fingerprint.isEmpty ? 'chrome' : node.fingerprint,
+        'publicKey': node.publicKey,
+        if (node.shortId.isNotEmpty) 'shortId': node.shortId,
+        if (_rawStr(node, 'spx').isNotEmpty) 'spiderX': _rawStr(node, 'spx'),
+      },
+    if (transport == 'ws')
+      'wsSettings': {
+        'path': node.path.isEmpty ? '/' : node.path,
+        'headers': {'Host': host},
+      },
+    if (transport == 'httpupgrade')
+      'httpupgradeSettings': {
+        'path': node.path.isEmpty ? '/' : node.path,
+        'host': host,
+      },
+    if (transport == 'grpc')
+      'grpcSettings': {
+        'serviceName': node.serviceName.isNotEmpty
+            ? node.serviceName
+            : node.path,
+        if (_rawBool(node, 'multiMode')) 'multiMode': true,
+      },
+    if (transport == 'xhttp')
+      'xhttpSettings': {
+        'path': node.path.isEmpty ? '/' : node.path,
+        'host': host,
+        if (mode.isNotEmpty) 'mode': mode,
+      },
+    if (transport == 'kcp')
+      'kcpSettings': {
+        if (int.tryParse(_rawStr(node, 'mtu')) != null)
+          'mtu': int.parse(_rawStr(node, 'mtu')),
+        if (_rawStr(node, 'headerType').isNotEmpty)
+          'header': {'type': _rawStr(node, 'headerType')},
+        if (_rawStr(node, 'seed').isNotEmpty) 'seed': _rawStr(node, 'seed'),
+      },
+    if (transport == 'tcp' && _rawStr(node, 'headerType') == 'http')
+      'tcpSettings': {
+        'header': {
+          'type': 'http',
+          'request': {
+            'path': [node.path.isEmpty ? '/' : node.path],
+            'headers': {
+              'Host': [host],
+            },
+          },
+        },
+      },
   };
 }
 
@@ -497,6 +624,13 @@ List<Map<String, Object?>> _xrayRules(
         'type': 'field',
         'network': 'udp',
         'port': '443',
+        'outboundTag': 'block',
+      },
+      // 私有 IPv6 拦截（文案对齐）：ULA/链路本地/回环不直连泄露；
+      // TUN 全量入站时 WebRTC 的 STUN/UDP 亦在此被拦（TUN 防泄露）。
+      {
+        'type': 'field',
+        'ip': ['::1/128', 'fc00::/7', 'fe80::/10'],
         'outboundTag': 'block',
       },
     ],
@@ -669,6 +803,8 @@ Map<String, Object?> generateSingBoxConfig({
         if (antiLeak) ...[
           {'protocol': 'stun', 'action': 'reject'},
           {'network': 'udp', 'port': 443, 'action': 'reject'},
+          // 私有 IPv6 拦截（文案对齐）；TUN 全量入站覆盖 WebRTC。
+          {'ip_version': 6, 'ip_is_private': true, 'action': 'reject'},
         ],
         for (final rule in options.customRules.where((r) => r.enabled))
           {
@@ -707,31 +843,118 @@ Map<String, Object?> generateSingBoxConfig({
   };
 }
 
+Map<String, Object?>? _singBoxTransport(NodeProfile node) {
+  final transport = node.transport.toLowerCase();
+  final host = node.host.isNotEmpty
+      ? node.host
+      : (node.sni.isNotEmpty ? node.sni : node.address);
+  return switch (transport) {
+    'ws' => {
+      'type': 'ws',
+      'path': node.path.isEmpty ? '/' : node.path,
+      'headers': {'Host': host},
+    },
+    'httpupgrade' => {
+      'type': 'httpupgrade',
+      'path': node.path.isEmpty ? '/' : node.path,
+      'host': host,
+    },
+    'grpc' => {
+      'type': 'grpc',
+      'service_name': node.serviceName.isNotEmpty
+          ? node.serviceName
+          : node.path,
+    },
+    'http' => {
+      'type': 'http',
+      'path': node.path.isEmpty ? '/' : node.path,
+      'host': [host],
+    },
+    _ => null,
+  };
+}
+
+Map<String, Object?>? _singBoxTls(NodeProfile node, {bool force = false}) {
+  final security = node.tlsSecurity.toLowerCase();
+  if (!force && security != 'tls' && security != 'reality') return null;
+  final sni = node.sni.isNotEmpty
+      ? node.sni
+      : (node.host.isNotEmpty ? node.host : node.address);
+  final upgrade =
+      node.transport.toLowerCase() == 'ws' ||
+      node.transport.toLowerCase() == 'httpupgrade';
+  final alpn = node.alpn.isNotEmpty
+      ? node.alpn
+      : (upgrade ? const ['http/1.1'] : const <String>[]);
+  return {
+    'enabled': true,
+    'server_name': sni,
+    if (node.allowInsecure) 'insecure': true,
+    if (alpn.isNotEmpty) 'alpn': alpn,
+    if (node.fingerprint.isNotEmpty)
+      'utls': {'enabled': true, 'fingerprint': node.fingerprint},
+    if (security == 'reality')
+      'reality': {
+        'enabled': true,
+        'public_key': node.publicKey,
+        if (node.shortId.isNotEmpty) 'short_id': node.shortId,
+      },
+  };
+}
+
 Map<String, Object?> _singBoxOutbound(NodeProfile node, {required String tag}) {
   final base = <String, Object?>{
     'tag': tag,
     'server': node.address,
     'server_port': node.port,
   };
+  final tls = _singBoxTls(node);
+  final transport = _singBoxTransport(node);
+  final flow = effectiveFlow(node);
   return switch (node.type) {
     NodeType.anytls => {
       'type': 'anytls',
       ...base,
       'password': node.credential,
-      'tls': {
-        'enabled': true,
-        'server_name': node.sni.isEmpty ? node.address : node.sni,
-      },
+      'tls': _singBoxTls(node, force: true),
     },
     NodeType.tuic => {
       'type': 'tuic',
       ...base,
       'uuid': node.uuid.isNotEmpty ? node.uuid : node.credential,
       'password': node.credential,
-      'tls': {
-        'enabled': true,
-        'server_name': node.sni.isEmpty ? node.address : node.sni,
-      },
+      if (_rawStr(node, 'congestion_control').isNotEmpty)
+        'congestion_control': _rawStr(node, 'congestion_control'),
+      if (_rawStr(node, 'udp_relay_mode').isNotEmpty)
+        'udp_relay_mode': _rawStr(node, 'udp_relay_mode'),
+      'tls': _singBoxTls(node, force: true),
+    },
+    NodeType.hysteria2 => {
+      'type': 'hysteria2',
+      ...base,
+      'password': node.credential,
+      if (_rawStr(node, 'obfs').isNotEmpty)
+        'obfs': {
+          'type': _rawStr(node, 'obfs'),
+          if (_rawStr(node, 'obfs-password').isNotEmpty)
+            'password': _rawStr(node, 'obfs-password'),
+        },
+      if (int.tryParse(_rawStr(node, 'upmbps')) != null)
+        'up_mbps': int.parse(_rawStr(node, 'upmbps')),
+      if (int.tryParse(_rawStr(node, 'downmbps')) != null)
+        'down_mbps': int.parse(_rawStr(node, 'downmbps')),
+      'tls': _singBoxTls(node, force: true),
+    },
+    NodeType.hysteria => {
+      'type': 'hysteria',
+      ...base,
+      if (node.credential.isNotEmpty) 'auth_str': node.credential,
+      if (int.tryParse(_rawStr(node, 'upmbps')) != null)
+        'up_mbps': int.parse(_rawStr(node, 'upmbps')),
+      if (int.tryParse(_rawStr(node, 'downmbps')) != null)
+        'down_mbps': int.parse(_rawStr(node, 'downmbps')),
+      if (_rawStr(node, 'obfs').isNotEmpty) 'obfs': _rawStr(node, 'obfs'),
+      'tls': _singBoxTls(node, force: true),
     },
     NodeType.socks => {
       'type': 'socks',
@@ -740,31 +963,46 @@ Map<String, Object?> _singBoxOutbound(NodeProfile node, {required String tag}) {
       if (node.username.isNotEmpty) 'username': node.username,
       if (node.credential.isNotEmpty) 'password': node.credential,
     },
+    NodeType.http => {
+      'type': 'http',
+      ...base,
+      if (node.username.isNotEmpty) 'username': node.username,
+      if (node.credential.isNotEmpty) 'password': node.credential,
+      if (tls != null) 'tls': tls,
+    },
+    NodeType.shadowsocks => {
+      'type': 'shadowsocks',
+      ...base,
+      'method': node.method.isEmpty ? 'aes-128-gcm' : node.method,
+      'password': node.credential,
+      if (_rawStr(node, 'plugin').isNotEmpty) 'plugin': _rawStr(node, 'plugin'),
+      if (_rawStr(node, 'plugin_opts').isNotEmpty)
+        'plugin_opts': _rawStr(node, 'plugin_opts'),
+    },
     NodeType.vless => {
       'type': 'vless',
       ...base,
       'uuid': node.credential,
-      if (_singBoxWsTransport(node) != null)
-        'transport': _singBoxWsTransport(node),
+      if (flow.isNotEmpty) 'flow': flow,
+      if (tls != null) 'tls': tls,
+      if (transport != null) 'transport': transport,
     },
     NodeType.vmess => {
       'type': 'vmess',
       ...base,
       'uuid': node.credential,
-      'security': 'auto',
-      if (_singBoxWsTransport(node) != null)
-        'transport': _singBoxWsTransport(node),
+      'security': _rawStr(node, 'scy').isEmpty ? 'auto' : _rawStr(node, 'scy'),
+      if (int.tryParse(_rawStr(node, 'aid')) != null)
+        'alter_id': int.parse(_rawStr(node, 'aid')),
+      if (tls != null) 'tls': tls,
+      if (transport != null) 'transport': transport,
     },
     NodeType.trojan => {
       'type': 'trojan',
       ...base,
       'password': node.credential,
-      'tls': {
-        'enabled': true,
-        'server_name': node.sni.isEmpty ? node.address : node.sni,
-      },
-      if (_singBoxWsTransport(node) != null)
-        'transport': _singBoxWsTransport(node),
+      'tls': _singBoxTls(node, force: true),
+      if (transport != null) 'transport': transport,
     },
     _ => throw ConfigException(
       '节点「${node.name}」类型 ${node.type.label} 的 sing-box 生成未实现，不丢跳',

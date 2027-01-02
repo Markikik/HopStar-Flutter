@@ -100,7 +100,7 @@ void main() {
     }
   });
 
-  test('WS 无 path/host 不写 wsSettings（核心默认）', () {
+  test('WS 无 path/host 写默认 wsSettings（Host 回退地址）', () {
     final plain = NodeProfile(
       id: 'p',
       type: NodeType.vless,
@@ -113,6 +113,8 @@ void main() {
     );
     final xray = generateXrayConfig(members: [plain], mode: RouteMode.global);
     final out = (xray['outbounds'] as List).first as Map;
-    expect((out['streamSettings'] as Map).containsKey('wsSettings'), isFalse);
+    final ws = (out['streamSettings'] as Map)['wsSettings'] as Map;
+    expect(ws['path'], '/');
+    expect((ws['headers'] as Map)['Host'], 'example.com');
   });
 }

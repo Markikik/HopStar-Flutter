@@ -80,7 +80,9 @@ class _ServersPageState extends State<ServersPage> {
           id: n.id,
           name: n.name,
           group: groupLabel(n.groupId),
-          protocol: n.type.label,
+          protocol: n.type.isUnsupported
+              ? '${n.type.label}（不支持）'
+              : n.type.label,
           demoLatencyMs: appState.nodeLatencyMs[n.id],
           region: n.regionCode.isEmpty ? '未知' : n.regionCode,
         ),
@@ -412,7 +414,9 @@ class _ServersPageState extends State<ServersPage> {
                 ),
                 onPressed: () => _measureVisible(),
                 icon: const Icon(Icons.speed, size: 18),
-                label: Text('测速（${nodes.length}）'),
+                label: Text(
+                  '${widget.appState?.tr('speedTest') ?? '测速'}（${nodes.length}）',
+                ),
               ),
             ],
           ),

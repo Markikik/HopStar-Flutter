@@ -29,8 +29,20 @@ enum NodeType {
   const NodeType(this.label);
   final String label;
 
-  /// TUIC/AnyTLS 走 sing-box，其余以 Xray 语义为准。
-  bool get usesSingBox => this == NodeType.tuic || this == NodeType.anytls;
+  /// TUIC/AnyTLS/Hysteria 系走 sing-box（Xray 无此协议），其余以 Xray 为准。
+  bool get usesSingBox =>
+      this == NodeType.tuic ||
+      this == NodeType.anytls ||
+      this == NodeType.hysteria2 ||
+      this == NodeType.hysteria;
+
+  /// 两核心都生成不了的类型（界面标注不支持，不假装可连）。
+  bool get isUnsupported =>
+      this == NodeType.masque ||
+      this == NodeType.custom ||
+      this == NodeType.policyGroup ||
+      this == NodeType.proxyChain ||
+      this == NodeType.customOutbound;
 
   static NodeType fromLabel(String label) {
     for (final t in values) {

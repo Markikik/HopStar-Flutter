@@ -506,7 +506,7 @@ final ipQualitySources = <IpQualitySource>[
   IpQualitySource(
     name: 'ip-api.com',
     url: Uri.parse(
-      'http://ip-api.com/json/{ip}?fields=status,isp,org,as,mobile,proxy,hosting',
+      'http://ip-api.com/json/{ip}?fields=status,countryCode,isp,org,as,mobile,proxy,hosting',
     ),
   ),
   IpQualitySource(
@@ -1098,4 +1098,147 @@ class _SocketReader {
   void detach() {
     _sub.cancel();
   }
+}
+
+/// IP 纯净度判读（透明口径，界面明示公式）：100 分起，
+/// 代理/VPN 标记、机房标记、Tor、黑名单、滥用报告逐项扣分；
+/// 有响应信号少于 3 个不评分（未知），不编造。
+class PurityAssessment {
+  const PurityAssessment({
+    required this.score,
+    required this.grade,
+    required this.reasons,
+    required this.signalCount,
+  });
+  final int score;
+  final String grade;
+  final List<String> reasons;
+  final int signalCount;
+}
+
+Map<String, Object?>? _jsonMap(String? raw) {
+  if (raw == null) return null;
+  try {
+    final d = jsonDecode(raw);
+    return d is Map ? d.cast<String, Object?>() : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+bool? _boolAt(Map<String, Object?>? map, List<String> path) {
+  Object? cur = map;
+  for (final key in path) {
+    if (cur is! Map) return null;
+    cur = cur[key];
+  }
+  return cur is bool ? cur : null;
+}
+
+PurityAssessment? assessPurity(List<IpQualityResult> results) {
+  String? valueOf(String name) {
+    for (final r in results) {
+      if (r.name == name) return r.value;
+    }
+    return null;
+  }
+
+  var score = 100;
+  var signals = 0;
+  final reasons = <String>[];
+  void deduct(bool? hit, int points, String label) {
+    if (hit == null) return;
+    signals++;
+    if (hit) {
+      score -= points;
+      reasons.add('$label -$points');
+    }
+  }
+
+  final ipApi = _jsonMap(valueOf('ip-api.com'));
+  deduct(_boolAt(ipApi, ['proxy']), 25, '代理标记');
+  deduct(_boolAt(ipApi, ['hosting']), 20, '机房标记');
+  final ipapiIs = _jsonMap(valueOf('ipapi.is'));
+  deduct(_boolAt(ipapiIs, ['is_proxy']), 20, '代理(is)');
+  deduct(_boolAt(ipapiIs, ['is_vpn']), 20, 'VPN');
+  deduct(_boolAt(ipapiIs, ['is_tor']), 30, 'Tor');
+  deduct(_boolAt(ipapiIs, ['is_datacenter']), 15, '数据中心');
+  deduct(_boolAt(ipapiIs, ['is_abuser']), 20, '滥用标记');
+  final sfs = _jsonMap(valueOf('stopforumspam.org'));
+  final sfsIp = (sfs?['ip'] as Map?)?.cast<String, Object?>();
+  deduct(_boolAt(sfsIp, ['appears']), 15, '垃圾论坛名单');
+  final spamcop = valueOf('spamcop.net');
+  if (spamcop != null) {
+    signals++;
+    if (!spamcop.contains('未列入') &&
+        (spamcop.contains('列入') || spamcop.toLowerCase().contains('listed'))) {
+      score -= 25;
+      reasons.add('SpamCop 黑名单 -25');
+    }
+  }
+  final onionoo = _jsonMap(valueOf('onionoo.torproject.org'));
+  final relays = onionoo?['relays'];
+  if (relays is List) {
+    signals++;
+    if (relays.isNotEmpty) {
+      score -= 30;
+      reasons.add('Tor 中继 -30');
+    }
+  }
+  if (signals < 3) return null;
+  if (score < 0) score = 0;
+  final grade = score >= 90
+      ? '优'
+      : score >= 75
+      ? '良'
+      : score >= 55
+      ? '中'
+      : '差';
+  return PurityAssessment(
+    score: score,
+    grade: grade,
+    reasons: reasons,
+    signalCount: signals,
+  );
+}
+
+/// 住宅判读：机房标记为假且非数据中心才报住宅倾向；
+/// 任一为真报机房；无信号未知。
+String? assessResidential(List<IpQualityResult> results) {
+  String? valueOf(String name) {
+    for (final r in results) {
+      if (r.name == name) return r.value;
+    }
+    return null;
+  }
+
+  final hosting = _boolAt(_jsonMap(valueOf('ip-api.com')), ['hosting']);
+  final dc = _boolAt(_jsonMap(valueOf('ipapi.is')), ['is_datacenter']);
+  if (hosting == true || dc == true) return '机房';
+  if (hosting == false || dc == false) return '住宅倾向';
+  return null;
+}
+
+/// 原生/广播判读（注册地口径）：ARIN RDAP 注册国家与
+/// ip-api 出口国家一致报「注册地与出口地一致（原生倾向）」，
+/// 不一致报「广播倾向」；缺任一未知，不冒充绝对原生。
+String? assessNativeBroadcast(
+  List<IpQualityResult> quality,
+  List<IpQualityResult> native,
+) {
+  String? valueOf(List<IpQualityResult> list, String name) {
+    for (final r in list) {
+      if (r.name == name) return r.value;
+    }
+    return null;
+  }
+
+  final exitCountry =
+      _jsonMap(valueOf(quality, 'ip-api.com'))?['countryCode'] as String?;
+  final rdap = _jsonMap(valueOf(native, 'ARIN RDAP'));
+  final regCountry = rdap?['country'] as String?;
+  if (exitCountry == null || regCountry == null) return null;
+  return exitCountry.toUpperCase() == regCountry.toUpperCase()
+      ? '原生倾向（注册地与出口地一致）'
+      : '广播倾向（注册地 $regCountry ≠ 出口地 $exitCountry）';
 }

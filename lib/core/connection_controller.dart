@@ -85,6 +85,10 @@ class ConnectionController extends ChangeNotifier {
   /// 规则模式变更回调（持久化到 AppState）。
   void Function(RouteMode mode)? onRouteModeChanged;
 
+  /// 流量增量回调（日累计持久化，AppState 累加）。
+  void Function(int uplinkDelta, int downlinkDelta)? onTrafficDelta;
+  TrafficCounter? _lastCounter;
+
   String? _error;
   String? get error => _error;
 
@@ -131,6 +135,18 @@ class ConnectionController extends ChangeNotifier {
     Future<void> sample() async {
       final counter = await _statsReader!();
       if (_state != HopConnectionState.connected) return;
+      if (counter != null) {
+        final last = _lastCounter;
+        if (last != null &&
+            counter.uplink >= last.uplink &&
+            counter.downlink >= last.downlink) {
+          onTrafficDelta?.call(
+            counter.uplink - last.uplink,
+            counter.downlink - last.downlink,
+          );
+        }
+        _lastCounter = counter;
+      }
       _traffic = _sampler.add(counter, DateTime.now());
       notifyListeners();
     }
@@ -146,6 +162,7 @@ class ConnectionController extends ChangeNotifier {
     _trafficTimer?.cancel();
     _trafficTimer = null;
     _statsReader = null;
+    _lastCounter = null;
     _sampler.reset();
     _traffic = null;
   }
@@ -280,13 +297,21 @@ class ConnectionController extends ChangeNotifier {
       await coreManager.start(plan);
       final portReady = await _waitPort(ports.socks);
       if (!portReady) {
+        // 先取核心输出再停核（旧版先停后取恒为空，诊断丢失）。
+        final output = coreManager.recentOutput;
+        final exited = !coreManager.isRunning;
         await coreManager.stop();
+        final tail = (output.isNotEmpty ? output : coreManager.lastOutput)
+            .reversed
+            .take(5)
+            .toList()
+            .reversed
+            .join(' / ');
         _setState(
           HopConnectionState.broken,
           error:
-              '${plan.kind.label} 已启动但本地入站端口 ${ports.socks}'
-              '未监听，已停止核心；最近输出：'
-              '${coreManager.recentOutput.take(3).join(' / ')}',
+              '${plan.kind.label} ${exited ? '启动后退出' : '已启动但本地入站端口 ${ports.socks} 未监听'}'
+              '，已停止核心；最近输出：${tail.isEmpty ? '（核心无输出）' : tail}',
         );
         return;
       }
@@ -343,10 +368,13 @@ class ConnectionController extends ChangeNotifier {
     );
   }
 
+  /// 等入站端口：最长约 10 秒（首次启动杀软扫描/慢启动
+  /// 不误判）；核心已退出立即返回，不空等。
   Future<bool> _waitPort(int port) async {
     final probe = portProbe ?? _socketProbe;
-    for (var i = 0; i < 20; i++) {
+    for (var i = 0; i < 67; i++) {
       if (await probe(port)) return true;
+      if (!coreManager.isRunning && i > 2) return false;
       await Future<void>.delayed(const Duration(milliseconds: 150));
     }
     return false;

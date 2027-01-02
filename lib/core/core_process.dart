@@ -50,6 +50,13 @@ class CoreProcessManager {
   String? _binaryPath;
   bool _stopping = false;
 
+  /// 停核/崩溃后保留的最近输出与退出码（诊断不丢失：
+  /// 旧版 stop 后 recentOutput 恒为空，报错无核心日志）。
+  List<String> _lastOutput = const [];
+  int? _lastExitCode;
+  List<String> get lastOutput => _lastOutput;
+  int? get lastExitCode => _lastExitCode;
+
   /// 当前运行核心的二进制路径（Xray statsquery 查询用）。
   String? get binaryPath => _binaryPath;
 
@@ -58,7 +65,7 @@ class CoreProcessManager {
 
   bool get isRunning => _process != null;
   CoreKind? get runningKind => _kind;
-  List<String> get recentOutput => _process?.recentOutput ?? const [];
+  List<String> get recentOutput => _process?.recentOutput ?? _lastOutput;
 
   /// 启动计划：写配置、拉进程、挂异常退出检测。
   /// 二进制缺失抛 [CoreBinaryMissing]；进程秒退由 [onCrash] 上报。
@@ -84,10 +91,31 @@ class CoreProcessManager {
       CoreKind.singBox => ['run', '-c', configFile.path],
     };
     _stopping = false;
+    _lastOutput = const [];
+    _lastExitCode = null;
+    // geo dat 与二进制同目录（安装 cores）；工作目录是数据
+    // config，须指明资产目录并把 dat 拷到工作目录兜底，
+    // 否则绕过大陆配置因缺 geosite/geoip 启动失败。
+    final binaryDir = File(binary).parent.path;
+    if (plan.kind == CoreKind.xray) {
+      for (final name in ['geosite.dat', 'geoip.dat']) {
+        final src = File('$binaryDir${Platform.pathSeparator}$name');
+        final dst = File('$configDir${Platform.pathSeparator}$name');
+        try {
+          if (src.existsSync() &&
+              (!dst.existsSync() || src.lengthSync() != dst.lengthSync())) {
+            src.copySync(dst.path);
+          }
+        } catch (_) {
+          // 拷失败靠 XRAY_LOCATION_ASSET 兜底，启动报错会带日志。
+        }
+      }
+    }
     final process = await starter.start(
       binary,
       args,
       workingDirectory: configDir,
+      environment: {'XRAY_LOCATION_ASSET': binaryDir},
     );
     _process = process;
     _kind = plan.kind;
@@ -96,6 +124,8 @@ class CoreProcessManager {
       process.exitCode.then((code) {
         final wasStopping = _stopping;
         final output = process.recentOutput;
+        _lastOutput = output;
+        _lastExitCode = code;
         if (identical(_process, process)) {
           _process = null;
           _kind = null;
@@ -112,6 +142,8 @@ class CoreProcessManager {
   Future<void> stop({Duration timeout = const Duration(seconds: 3)}) async {
     final process = _process;
     if (process == null) return;
+    // 停核前先留输出，停后 recentOutput 仍可读。
+    _lastOutput = process.recentOutput;
     _stopping = true;
     process.kill();
     try {

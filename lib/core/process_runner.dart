@@ -8,6 +8,7 @@ abstract interface class ProcessStarter {
     String executable,
     List<String> arguments, {
     String? workingDirectory,
+    Map<String, String>? environment,
   });
 }
 
@@ -32,11 +33,14 @@ class IoProcessStarter implements ProcessStarter {
     String executable,
     List<String> arguments, {
     String? workingDirectory,
+    Map<String, String>? environment,
   }) async {
     final process = await Process.start(
       executable,
       arguments,
       workingDirectory: workingDirectory,
+      environment: environment,
+      includeParentEnvironment: true,
     );
     return _IoRunningProcess(process);
   }

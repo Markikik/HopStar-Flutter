@@ -225,9 +225,9 @@ void main() {
     expect(find.text('链式'), findsOneWidget);
     expect(find.textContaining('检测时间'), findsOneWidget);
     expect(find.textContaining('出口 IP'), findsWidgets);
-    expect(find.text('住宅 未知'), findsOneWidget);
-    expect(find.text('原生 未知'), findsOneWidget);
-    expect(find.text('纯净度 未知'), findsOneWidget);
+    expect(find.text('住宅 未测'), findsOneWidget);
+    expect(find.text('原生 未测'), findsOneWidget);
+    expect(find.text('纯净度 未测'), findsOneWidget);
     expect(find.text('质量详情'), findsOneWidget);
     expect(find.text('累计 86 ms'), findsOneWidget);
     expect(find.text('累计延迟未知'), findsOneWidget);

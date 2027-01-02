@@ -69,6 +69,7 @@ class _HomePageState extends State<HomePage> {
   // 探测结果（实测，测不到未知）：出口延迟/IP 质量 12 源/13 服务。
   // 名单为 Lucika 注入；12 源并行一次出结果不渐进。
   List<IpQualityResult> _ipQuality = const [];
+  List<IpQualityResult> _nativeQuality = const [];
   List<ServiceResult> _services = const [];
   LatencyResult? _exitLatency;
   bool _probing = false;
@@ -98,7 +99,20 @@ class _HomePageState extends State<HomePage> {
       url: widget.appState?.exitLatencyUrl ?? defaultExitLatencyUrl,
       socksPort: socksPort,
     );
-    final ipQuality = await probeIpQuality(ipQualitySources);
+    final ipQuality = await probeIpQuality(
+      ipQualitySources,
+      socksPort: socksPort,
+    );
+    final nativeQuality = await probeIpQuality(
+      nativeBroadcastSources,
+      socksPort: socksPort,
+      expectedExitIp: () {
+        for (final r in ipQuality) {
+          if (r.name == 'ident.me') return r.value;
+        }
+        return null;
+      }(),
+    );
     final services = await probeServices(
       serviceChecks,
       outboundCounter: _controller.outboundTrafficTotal,
@@ -108,6 +122,7 @@ class _HomePageState extends State<HomePage> {
     setState(() {
       _exitLatency = exitLatency;
       _ipQuality = ipQuality;
+      _nativeQuality = nativeQuality;
       _services = services;
       _probeAt = DateTime.now();
       _probing = false;
@@ -484,19 +499,31 @@ class _HomePageState extends State<HomePage> {
           Wrap(
             spacing: HopLayout.tagGap,
             runSpacing: HopLayout.tagGap,
-            children: const [_InfoBadge('住宅 未知'), _InfoBadge('原生 未知')],
+            children: [
+              _InfoBadge(assessResidential(_ipQuality) ?? '住宅 未测'),
+              _InfoBadge(
+                assessNativeBroadcast(_ipQuality, _nativeQuality) ?? '原生 未测',
+              ),
+            ],
           ),
           const SizedBox(height: 12),
           Row(
             children: [
               Expanded(
                 child: Text(
-                  '纯净度 未知',
+                  assessPurity(_ipQuality) == null
+                      ? '纯净度 未测'
+                      : '纯净度 ${assessPurity(_ipQuality)!.score} · '
+                            '${assessPurity(_ipQuality)!.grade}',
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
               ),
               Text(
-                '无已核实评分口径，不编造分数',
+                assessPurity(_ipQuality) == null
+                    ? '探测后按标记扣分口径评分'
+                    : assessPurity(_ipQuality)!.reasons.isEmpty
+                    ? '无扣分标记'
+                    : assessPurity(_ipQuality)!.reasons.join('、'),
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
@@ -505,7 +532,7 @@ class _HomePageState extends State<HomePage> {
           ClipRRect(
             borderRadius: BorderRadius.circular(999),
             child: LinearProgressIndicator(
-              value: 0,
+              value: (assessPurity(_ipQuality)?.score ?? 0) / 100,
               minHeight: 8,
               backgroundColor: HopColors.surface3,
               valueColor: AlwaysStoppedAnimation(
@@ -619,7 +646,7 @@ class _HomePageState extends State<HomePage> {
           if (_controller.proxyMode == ProxyMode.tun) ...[
             const SizedBox(height: 8),
             Text(
-              'TUN 数据面已接入（须管理员权限、无常驻服务），Windows 真机未验证；不提权时系统代理模式可完整使用。',
+              'TUN 全量入站：WebRTC/STUN/QUIC/私有 IPv6 在核心内拦截防泄露（须管理员权限）。系统代理模式浏览器 UDP 不进核心，WebRTC 防泄露以 TUN 为准。',
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],
@@ -656,9 +683,19 @@ class _HomePageState extends State<HomePage> {
     final rows = [
       ('出口 IP', fromSource('ident.me')),
       ('ASN', asn),
-      ('住宅 / 机房', _qualityMarks()[1]),
-      ('原生 / 广播', '未知（未接入结构化判读）'),
-      ('IP 纯净度', '未知（无已核实评分口径）'),
+      ('住宅 / 机房', assessResidential(_ipQuality) ?? '未知（未测）'),
+      (
+        '原生 / 广播',
+        assessNativeBroadcast(_ipQuality, _nativeQuality) ?? '未知（未测）',
+      ),
+      (
+        'IP 纯净度',
+        assessPurity(_ipQuality) == null
+            ? '未知（信号不足）'
+            : '${assessPurity(_ipQuality)!.score} · '
+                  '${assessPurity(_ipQuality)!.grade}'
+                  '（${assessPurity(_ipQuality)!.signalCount} 信号）',
+      ),
     ];
     return GlassCard(
       radius: HopLayout.radiusStatCard,
@@ -738,11 +775,12 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _trafficThree(BuildContext context) {
-    // 今日日累计尚未接入持久化统计，明示未知不拿会话量冒充；
+    // 今日流量为持久化日累计（跨会话，日期变更清零）；
     // 会话上下行与速率曲线、13 服务归因同一计数源。
     final traffic = _controller.traffic;
+    final today = widget.appState?.todayTrafficBytes;
     final cards = [
-      ('今日流量', '未知'),
+      ('今日流量', today == null ? '未知' : formatBytes(today)),
       (
         '会话上行',
         traffic?.sessionUplinkBytes == null
@@ -776,10 +814,7 @@ class _HomePageState extends State<HomePage> {
                     style: Theme.of(context).textTheme.bodyLarge,
                   ),
                   if (i == 0)
-                    Text(
-                      '日累计未接入',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
+                    Text('跨会话累计', style: Theme.of(context).textTheme.bodySmall),
                 ],
               ),
             ),

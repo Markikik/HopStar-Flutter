@@ -79,8 +79,27 @@ CorePlan buildCorePlan({
   if (members.isEmpty) {
     throw ConfigException('尚无选中节点，无法连接');
   }
+  for (final m in members) {
+    if (m.type.isUnsupported) {
+      throw ConfigException(
+        '节点「${m.name}」类型 ${m.type.label} 两核心均不支持生成，'
+        '请换节点（MASQUE/Custom/分组类暂无核心实现）',
+      );
+    }
+  }
   final needsSingBox = members.any((m) => m.type.usesSingBox);
-  final useSingBox = needsSingBox || topology == CoreTopology.singBoxSingle;
+  // Xray 独有：WireGuard 出站、XHTTP 传输（sing-box 无）。
+  final needsXray = members.any(
+    (m) => m.type == NodeType.wireguard || m.transport.toLowerCase() == 'xhttp',
+  );
+  if (needsSingBox && needsXray) {
+    throw ConfigException(
+      '链路混有 sing-box 独有协议（TUIC/AnyTLS/Hysteria）与 '
+      'Xray 独有项（WireGuard/XHTTP），单核心无法生成，请拆链',
+    );
+  }
+  final useSingBox =
+      needsSingBox || (topology == CoreTopology.singBoxSingle && !needsXray);
   if (useSingBox) {
     return CorePlan(
       kind: CoreKind.singBox,
@@ -104,6 +123,7 @@ CorePlan buildCorePlan({
       mode: routeMode,
       antiLeak: antiLeak,
       tun: proxyMode == ProxyMode.tun,
+      options: options,
     ),
     members: members,
     routeMode: routeMode,

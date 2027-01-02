@@ -21,7 +21,7 @@ class AppState extends ChangeNotifier {
   Brightness brightness = Brightness.dark;
   String accentName = '祖母绿';
 
-  /// 界面语言（14 语言，安卓 v0.2.3 同步；译文自译核心文案）。
+  /// 界面语言（13 语种，安卓 strings.xml 原件逐键替换）。
   String languageCode = 'zh-CN';
 
   /// 诊断日志开关（安卓 v0.2.3 同步）：开则记录探测/诊断明细，
@@ -57,6 +57,7 @@ class AppState extends ChangeNotifier {
     if (!diagnosticLogEnabled) return;
     addLog('[诊断] $message');
   }
+
   List<Subscription> subscriptions = [];
 
   /// 全部节点（订阅分组 + 固定自定义分组），持久化落库。
@@ -81,6 +82,35 @@ class AppState extends ChangeNotifier {
 
   /// 节点域名 DoH 旧缓存兜底（域名 → IP），持久化。
   DohCache dohCache = DohCache();
+
+  /// 今日流量日累计（持久化，跨会话累加，日期变更清零）。
+  String dailyTrafficDate = '';
+  int dailyUplinkBytes = 0;
+  int dailyDownlinkBytes = 0;
+
+  static String todayKey([DateTime? now]) {
+    final d = now ?? DateTime.now();
+    return '${d.year}-${d.month.toString().padLeft(2, '0')}-'
+        '${d.day.toString().padLeft(2, '0')}';
+  }
+
+  int get todayTrafficBytes => dailyTrafficDate == todayKey()
+      ? dailyUplinkBytes + dailyDownlinkBytes
+      : 0;
+
+  void addDailyTraffic(int uplinkDelta, int downlinkDelta) {
+    if (uplinkDelta <= 0 && downlinkDelta <= 0) return;
+    final today = todayKey();
+    if (dailyTrafficDate != today) {
+      dailyTrafficDate = today;
+      dailyUplinkBytes = 0;
+      dailyDownlinkBytes = 0;
+    }
+    dailyUplinkBytes += uplinkDelta;
+    dailyDownlinkBytes += downlinkDelta;
+    _save();
+    notifyListeners();
+  }
 
   void setExitLatencyUrl(String url) {
     exitLatencyUrl = url.trim().isEmpty ? defaultExitLatencyUrl : url.trim();
@@ -380,7 +410,7 @@ class AppState extends ChangeNotifier {
   /// 备份导出 JSON（含订阅地址与节点凭据，属敏感文件，导出须警告）。
   String exportBackupJson() => jsonEncode({
     'app': 'HopStar',
-    'version': '0.1.0',
+    'version': '0.2.0',
     'exportedAt': DateTime.now().toIso8601String(),
     'brightness': brightness == Brightness.light ? 'light' : 'dark',
     'accentName': accentName,
@@ -401,6 +431,9 @@ class AppState extends ChangeNotifier {
     'selectedChainId': selectedChainId,
     'selectedNodeId': selectedNodeId,
     'exitLatencyUrl': exitLatencyUrl,
+    'dailyTrafficDate': dailyTrafficDate,
+    'dailyUplinkBytes': dailyUplinkBytes,
+    'dailyDownlinkBytes': dailyDownlinkBytes,
   });
 
   /// 备份恢复：整份校验通过才替换，失败抛 FormatException 不动现状。
@@ -433,6 +466,9 @@ class AppState extends ChangeNotifier {
     selectedNodeId = json['selectedNodeId'] as String?;
     exitLatencyUrl =
         (json['exitLatencyUrl'] as String?) ?? defaultExitLatencyUrl;
+    dailyTrafficDate = (json['dailyTrafficDate'] as String?) ?? '';
+    dailyUplinkBytes = (json['dailyUplinkBytes'] as num?)?.toInt() ?? 0;
+    dailyDownlinkBytes = (json['dailyDownlinkBytes'] as num?)?.toInt() ?? 0;
     brightness = json['brightness'] == 'light'
         ? Brightness.light
         : Brightness.dark;
@@ -558,6 +594,9 @@ class AppState extends ChangeNotifier {
       selectedNodeId = json['selectedNodeId'] as String?;
       exitLatencyUrl =
           (json['exitLatencyUrl'] as String?) ?? defaultExitLatencyUrl;
+      dailyTrafficDate = (json['dailyTrafficDate'] as String?) ?? '';
+      dailyUplinkBytes = (json['dailyUplinkBytes'] as num?)?.toInt() ?? 0;
+      dailyDownlinkBytes = (json['dailyDownlinkBytes'] as num?)?.toInt() ?? 0;
       dohCache = DohCache(
         ((json['dohCache'] as Map?) ?? const {}).map(
           (k, v) => MapEntry('$k', '$v'),
@@ -599,6 +638,9 @@ class AppState extends ChangeNotifier {
           'selectedChainId': selectedChainId,
           'selectedNodeId': selectedNodeId,
           'exitLatencyUrl': exitLatencyUrl,
+          'dailyTrafficDate': dailyTrafficDate,
+          'dailyUplinkBytes': dailyUplinkBytes,
+          'dailyDownlinkBytes': dailyDownlinkBytes,
           'dohCache': dohCache.entries,
           'logLines': logLines,
         }),

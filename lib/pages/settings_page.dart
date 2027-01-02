@@ -19,7 +19,7 @@ import '../theme/hop_theme.dart';
 /// DNS 防泄露、界面、高级与订阅备份、关于；Windows 特有项归入
 /// 对应分类，不改类名。逐项真实入口：能真实做的做真实
 /// （开关接配置生成、本地端口探测、日志脱敏导出到数据目录、
-/// 备份导出恢复、GitHub 更新检查），依赖真机或未定的明示未接入，
+/// 备份导出恢复、GitHub 更新检查），平台差异明示不留假开关，
 /// 不留假开关。二级分类细节待同状态截图并排对。
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
@@ -187,7 +187,7 @@ class _SettingsPageState extends State<SettingsPage> {
         builder: (context) => AlertDialog(
           title: const Text('关闭防泄露？'),
           content: const Text(
-            '关闭后配置不再拦截 STUN/QUIC，真实出口可能经 WebRTC/QUIC '
+            '关闭后配置不再拦截 STUN/QUIC/私有 IPv6，TUN 下真实出口可能经 WebRTC/QUIC '
             '泄露；本地 DNS 劫持仍保留。确定关闭吗？',
           ),
           actions: [
@@ -338,14 +338,14 @@ class _SettingsPageState extends State<SettingsPage> {
             'https://api.github.com/repos/Markikik/HopStar-Flutter/releases/latest',
           ),
         );
-        request.headers.set(HttpHeaders.userAgentHeader, 'HopStar/0.1.1');
+        request.headers.set(HttpHeaders.userAgentHeader, 'HopStar/0.2.0');
         final response = await request.close();
         final body = await response.transform(utf8.decoder).join();
         if (response.statusCode == 404) {
-          _snack('尚未发布正式版（当前 0.1.1 开发版）');
+          _snack('尚未发布正式版（当前 0.2.0）');
         } else if (response.statusCode == 200) {
           final tag = (jsonDecode(body) as Map)['tag_name'];
-          _snack('最新正式版 $tag，当前 0.1.1');
+          _snack('最新正式版 $tag，当前 0.2.0');
         } else {
           _snack('更新检查失败：HTTP ${response.statusCode}');
         }
@@ -382,11 +382,19 @@ class _SettingsPageState extends State<SettingsPage> {
         _sectionContent([
           Row(
             children: [
-              const Expanded(child: Text('深色 / 浅色')),
+              Expanded(
+                child: Text('${appState.tr('dark')} / ${appState.tr('light')}'),
+              ),
               SegmentedButton<Brightness>(
-                segments: const [
-                  ButtonSegment(value: Brightness.dark, label: Text('深色')),
-                  ButtonSegment(value: Brightness.light, label: Text('浅色')),
+                segments: [
+                  ButtonSegment(
+                    value: Brightness.dark,
+                    label: Text(appState.tr('dark')),
+                  ),
+                  ButtonSegment(
+                    value: Brightness.light,
+                    label: Text(appState.tr('light')),
+                  ),
                 ],
                 selected: {appState.brightness},
                 onSelectionChanged: (s) => appState.setBrightness(s.first),
@@ -523,7 +531,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ],
           ),
           Text(
-            '只覆盖 VMess/VLESS；WS、XHTTP 与 SOCKS5 落地自动排除，'
+            '只覆盖 VMess/VLESS；WS、HTTPUpgrade、XHTTP 与 SOCKS5 落地自动排除，'
             '手动关闭则全部不注入。',
             style: Theme.of(context).textTheme.bodySmall,
           ),
@@ -569,8 +577,9 @@ class _SettingsPageState extends State<SettingsPage> {
             ],
           ),
           Text(
-            '默认开。关闭只撤 STUN/QUIC 拦截，真实出口可能泄露，'
-            '关闭须确认。DNS 细项在下方单独开关。',
+            '默认开。TUN 模式全量入站，WebRTC/STUN/QUIC/私有 IPv6 '
+            '在核心内拦截；系统代理模式浏览器 UDP 不进核心，'
+            'WebRTC 防泄露以 TUN 为准。关闭须确认。',
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const Divider(height: 24),
@@ -686,7 +695,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                 ),
                 icon: const Icon(Icons.article_outlined, size: 18),
-                label: const Text('查看日志'),
+                label: Text(appState.tr('viewLog')),
               ),
               const SizedBox(width: 8),
               OutlinedButton.icon(
@@ -763,14 +772,13 @@ class _SettingsPageState extends State<SettingsPage> {
         ]),
       ),
       (
-        '尚未接入（明示，不留假开关）',
+        '平台差异（明示，不留假开关）',
         '',
         _sectionContent([
           Text(
-            'TUN 数据面、WinINet 刷新与开机自启已接入待真机验证。'
-            '单应用代理 Windows 做不到同等能力，'
-            '列差异不做占位。UI 二级页细节待同状态截图并排审，'
-            '未落地前不算 UI 全部做完。',
+            'TUN 数据面、WinINet 刷新与开机自启已接入。'
+            '单应用代理 Windows 无同等系统能力，列差异不做假开关；'
+            '其余设置均为真接线，改后下次连接生效。',
             style: Theme.of(context).textTheme.bodySmall,
           ),
         ]),
@@ -780,9 +788,9 @@ class _SettingsPageState extends State<SettingsPage> {
         '',
         _sectionContent([
           Text(
-            'HopStar Windows 版 0.1.1，Flutter 全新写，按 Android '
-            '现版 1:1 对齐中。当前状态：骨架加切片加编排原型，'
-            '未审计过 1:1、未真机验证。',
+            'HopStar Windows 版 0.2.0，Flutter 全新写，按 Android '
+            '现版对齐：四页导航、链式代理、TUN 防泄露、'
+            '13 服务与 IP 质量探测。',
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 12),
@@ -799,10 +807,25 @@ class _SettingsPageState extends State<SettingsPage> {
     // 开机自启与单应用差异归连接与分应用。
     final categories = <(String, String, IconData, List<int>)>[
       (appState.tr('routing'), '规则模式、自定义规则', Icons.route_outlined, [1, 2]),
-      (appState.tr('connection'), 'mux、本地端口、开机自启', Icons.cable_outlined, [3, 9, 10]),
-      (appState.tr('dns'), '防泄露、Fake-IP、DoH、IPv6', Icons.shield_outlined, [5, 6]),
+      (
+        appState.tr('connection'),
+        'mux、本地端口、开机自启',
+        Icons.cable_outlined,
+        [3, 9, 10],
+      ),
+      (
+        appState.tr('dns'),
+        '防泄露、Fake-IP、DoH、IPv6',
+        Icons.shield_outlined,
+        [5, 6],
+      ),
       (appState.tr('interface'), '深浅模式、主题色', Icons.palette_outlined, [0]),
-      (appState.tr('advanced'), '核心二进制、日志、备份恢复', Icons.tune_outlined, [4, 7, 8]),
+      (
+        appState.tr('advanced'),
+        '核心二进制、日志、备份恢复',
+        Icons.tune_outlined,
+        [4, 7, 8],
+      ),
       (appState.tr('about'), '版本、检查更新', Icons.info_outline, [11]),
     ];
     return ListenableBuilder(
@@ -843,7 +866,10 @@ class _SettingsPageState extends State<SettingsPage> {
             ],
           ),
           const SizedBox(height: 16),
-          Text(appState.tr('settings'), style: Theme.of(context).textTheme.headlineMedium),
+          Text(
+            appState.tr('settings'),
+            style: Theme.of(context).textTheme.headlineMedium,
+          ),
           Text('选一个分类，日常不用改', style: Theme.of(context).textTheme.titleSmall),
           const SizedBox(height: 16),
           for (final (title, subtitle, icon, indexes) in categories)

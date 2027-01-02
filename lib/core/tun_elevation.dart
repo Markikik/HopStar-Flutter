@@ -4,8 +4,8 @@ import 'dart:io';
 ///
 /// 设计：主程序普通权限启动，系统代理模式完整可用；只在用户开 TUN
 /// 时才请求提权（UAC），不提权时 TUN 入口明确提示需要管理员，
-/// 不留假开关。TUN 数据面（核心 TUN 入站 + 路由/DNS）尚未接入，
-/// 提权成功后也明确提示未接入，不假装可用【未真机验证】。
+/// 不留假开关。TUN 数据面（核心 TUN 入站 + 路由/DNS +
+/// STUN/QUIC/私有 IPv6 拦截）已接入，WebRTC 防泄露走 TUN。
 abstract interface class ElevationChecker {
   /// 当前进程是否已管理员权限。非 Windows 返回 false。
   Future<bool> isElevated();
@@ -45,7 +45,7 @@ class WindowsElevationChecker implements ElevationChecker {
 
 /// TUN 入口状态判读（纯逻辑，可测）。
 enum TunEntryState {
-  /// 已提权：可进入 TUN 接入流程（数据面未接入时仍须明示）。
+  /// 已提权：可启动 TUN 数据面。
   ready,
 
   /// 未提权：入口提示需要管理员权限，点开走提权确认。

@@ -30,6 +30,7 @@ void main() {
   controller.routeMode = appState.routeMode;
   controller.configOptions = appState.configOptions;
   controller.onRouteModeChanged = appState.setRouteMode;
+  controller.onTrafficDelta = appState.addDailyTraffic;
   // 启动先清理上次异常退出的系统代理残留，恢复后在首页提示。
   controller.recoverOnStartup();
   // 开机自启登记路径失效则自愈改指当前 exe 并提示【未真机验证】。
@@ -307,7 +308,7 @@ class _NavRail extends StatelessWidget {
           const Spacer(),
           if (!narrow)
             const Text(
-              '版本 0.1.1\nWindows 版未真机验证',
+              '版本 0.2.0\nWindows 版',
               style: TextStyle(color: HopColors.textMuted, fontSize: 12),
             ),
         ],
